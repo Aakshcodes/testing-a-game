@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import * as THREE from 'three';
+import { ROAD_STYLES, ROUTE_PRESETS } from '../src/config/routes.ts';
+import { DEFAULT_SETTINGS, QUALITY_CONFIG, TIME_ZONE_OPTIONS } from '../src/config/settings.ts';
+import { VEHICLE_ROSTER } from '../src/config/vehicles.ts';
+import { EnginePhysics } from '../src/vehicle/EnginePhysics.ts';
+import { Transmission } from '../src/vehicle/Transmission.ts';
+
+test('Vehicle, route, road style, and quality registries are valid and unique', () => {
+  const vehicleIds = new Set(VEHICLE_ROSTER.map((v) => v.id));
+  assert.equal(vehicleIds.size, VEHICLE_ROSTER.length, 'Vehicle IDs must be unique');
+
+  for (const v of VEHICLE_ROSTER) {
+    assert.ok(v.massKg > 0, `${v.id} massKg must be positive`);
+    assert.ok(v.wheelbase > 0 && v.trackWidth > 0 && v.wheelRadius > 0);
+    assert.ok(v.maxEngineForce > 0 && v.maxBrakeForce > 0 && v.maxSpeedKmh > 0);
+    assert.ok(v.awdSplitFront >= 0 && v.awdSplitFront <= 1);
+  }
+
+  const routeIds = new Set(ROUTE_PRESETS.map((r) => r.id));
+  assert.equal(routeIds.size, ROUTE_PRESETS.length, 'Route IDs must be unique');
+
+  for (const r of ROUTE_PRESETS) {
+    assert.ok(r.controlPoints.length >= 8, `${r.id} must have >= 8 spline control points`);
+    assert.ok(r.gateCount >= 3, `${r.id} must have >= 3 checkpoint gates`);
+    const curve = new THREE.CatmullRomCurve3(
+      r.controlPoints.map(([x, y, z]) => new THREE.Vector3(x, y, z)),
+      r.closedLoop,
+      'centripetal',
+      0.5,
+    );
+    assert.ok(curve.getLength() > 1350, `${r.id} spline length must exceed 1350 m`);
+  }
+
+  assert.ok(ROAD_STYLES.length >= 4);
+  for (const rs of ROAD_STYLES) {
+    assert.ok(rs.width >= 6 && rs.gripMultiplier > 0 && rs.gripMultiplier <= 1.2);
+  }
+
+  assert.ok(QUALITY_CONFIG.high.dprCap >= QUALITY_CONFIG.adaptive.dprCap);
+  assert.ok(QUALITY_CONFIG.adaptive.dprCap >= QUALITY_CONFIG.battery.dprCap);
+  assert.equal(DEFAULT_SETTINGS.quality, 'high');
+  assert.equal(TIME_ZONE_OPTIONS.length, 6);
+  assert.equal(new Set(TIME_ZONE_OPTIONS.map((t) => t.id)).size, 6);
+});
+
+test('EnginePhysics torque curve & RPM response behave within physical limits', () => {
+  const engine = new EnginePhysics();
+  assert.equal(engine.rpm, engine.idleRpm);
+
+  const lowTorque = engine.getTorqueMultiplier(engine.idleRpm);
+  const midTorque = engine.getTorqueMultiplier(4800);
+  const limiterTorque = engine.getTorqueMultiplier(engine.redlineRpm);
+
+  assert.ok(midTorque > lowTorque, 'Midrange torque should exceed idle torque');
+  assert.ok(limiterTorque < midTorque, 'Rev limiter should taper torque at redline');
+
+  for (let i = 0; i < 60; i++) {
+    engine.updateRpm(28, 1.58, 1.0, 1 / 120);
+  }
+  const rpm3rd = engine.rpm;
+  assert.ok(rpm3rd > 2000 && rpm3rd <= engine.redlineRpm, `Expected RPM > 2000, got ${rpm3rd.toFixed(0)}`);
+
+  for (let i = 0; i < 60; i++) {
+    engine.updateRpm(28, 3.4, 1.0, 1 / 120);
+  }
+  assert.ok(engine.rpm > rpm3rd && engine.rpm <= engine.redlineRpm);
+});
+
+test('Transmission upshifts, downshifts, engages reverse, and resets cleanly', () => {
+  const tx = new Transmission();
+  assert.equal(tx.displayGear, '1');
+
+  // Upshift at high RPM under throttle
+  tx.update(18, 6900, 1.0, 0, 0.5);
+  assert.equal(tx.currentGear, 2);
+
+  // Downshift at low RPM
+  tx.update(5, 1800, 0.2, 0, 0.5);
+  assert.equal(tx.currentGear, 1);
+
+  // Engage reverse when stopped and braking
+  tx.update(0.1, 900, 0, 0.8, 0.05);
+  assert.equal(tx.displayGear, 'R');
+  assert.ok(tx.activeRatio < 0);
+
+  // Reset restores Gear 1
+  tx.reset();
+  assert.equal(tx.displayGear, '1');
+});

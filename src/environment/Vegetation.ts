@@ -1,0 +1,298 @@
+import * as THREE from 'three';
+import { AnyModelName, AssetManager, CoreModelName } from '../core/AssetManager';
+import { ResourceManager } from '../optimization/ResourceManager';
+import { RoadGenerator } from './RoadGenerator';
+import { TerrainGenerator } from './TerrainGenerator';
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export class Vegetation {
+  readonly group = new THREE.Group();
+  private grassUniformTime = { value: 0 };
+  private grassUniformWind = { value: 1.0 };
+
+  constructor(
+    terrain: TerrainGenerator,
+    road: RoadGenerator,
+    assets: AssetManager,
+    treeCount: number,
+    grassCount: number,
+    seed: number,
+    resources: ResourceManager,
+  ) {
+    this.group.name = 'AlpineVegetation';
+    const rand = mulberry32(seed + 911);
+    const dummy = new THREE.Object3D();
+    const minRoadClearance = road.roadWidth * 0.5 + 3.2; // Keeps asphalt & shoulders clear
+
+    const pickCorridorOrField = (
+      nearRatio: number,
+      nearMin: number,
+      nearMax: number,
+      fieldSpan: number,
+    ): { x: number; z: number } => {
+      if (rand() < nearRatio && road.samples.length > 0) {
+        const s = road.samples[Math.floor(rand() * road.samples.length)];
+        const side = rand() < 0.5 ? -1 : 1;
+        const lat = side * (nearMin + rand() * (nearMax - nearMin));
+        const along = (rand() - 0.5) * 6.0;
+        return {
+          x: s.position.x + s.right.x * lat + s.tangent.x * along,
+          z: s.position.z + s.right.z * lat + s.tangent.z * along,
+        };
+      }
+      return {
+        x: (rand() - 0.5) * fieldSpan,
+        z: (rand() - 0.5) * fieldSpan,
+      };
+    };
+
+    // 1. All 4 Velora tree species — 72% lining the mountain road corridor, 28% across distant slopes
+    const species: CoreModelName[] = ['Spruce', 'Fir', 'Young_Pine', 'Autumn_Maple'];
+    const perSpecies = Math.max(30, Math.floor(treeCount / species.length));
+
+    for (const modelName of species) {
+      const matrices: THREE.Matrix4[] = [];
+      let attempts = 0;
+      while (matrices.length < perSpecies && attempts < perSpecies * 16) {
+        attempts++;
+        const { x, z } = pickCorridorOrField(0.75, minRoadClearance + 0.8, 34, 880);
+        const { height, roadDist } = terrain.sampleHeightAndRoadDist(x, z);
+        if (roadDist < minRoadClearance + 0.4 || height < road.waterLevel + 0.8 || height > 54) {
+          continue;
+        }
+        const { minH } = this.sampleFootprint(terrain, x, z, height, 1.4);
+
+        const scale = 0.85 + rand() * 0.8;
+        dummy.position.set(x, minH - 0.35, z);
+        dummy.rotation.set((rand() - 0.5) * 0.04, rand() * Math.PI * 2, (rand() - 0.5) * 0.04);
+        dummy.scale.set(scale, scale * (0.9 + rand() * 0.25), scale);
+        dummy.updateMatrix();
+        matrices.push(dummy.matrix.clone());
+      }
+      this.spawnInstanced(assets, modelName, matrices, resources, true, false);
+    }
+
+    // 2. Dense roadside & embankment Boulders (Boulder_01, Boulder_02, Boulder_03)
+    const boulderModels: CoreModelName[] = ['Boulder_01', 'Boulder_02', 'Boulder_03'];
+    const perBoulder = Math.max(35, Math.floor((treeCount * 0.55) / 3));
+    for (const bName of boulderModels) {
+      const matrices: THREE.Matrix4[] = [];
+      let attempts = 0;
+      while (matrices.length < perBoulder && attempts < perBoulder * 16) {
+        attempts++;
+        const s = 0.75 + rand() * 1.55;
+        const minClear = road.roadWidth * 0.5 + 3.0 + s * 1.1;
+        const { x, z } = pickCorridorOrField(0.84, minClear, 24, 840);
+        const { height, roadDist } = terrain.sampleHeightAndRoadDist(x, z);
+        if (roadDist < minClear || height < road.waterLevel - 0.3) continue;
+
+        dummy.position.set(x, height - 0.48 * s, z);
+        dummy.rotation.set(rand() * 0.35, rand() * Math.PI * 2, rand() * 0.35);
+        dummy.scale.set(s, s * (0.72 + rand() * 0.4), s);
+        dummy.updateMatrix();
+        matrices.push(dummy.matrix.clone());
+      }
+      this.spawnInstanced(assets, bName, matrices, resources, true, false);
+    }
+
+    // 3. Roadside Grass tufts hugging road verges & clearings
+    const grassMatrices: THREE.Matrix4[] = [];
+    let gAttempts = 0;
+    while (grassMatrices.length < grassCount && gAttempts < grassCount * 16) {
+      gAttempts++;
+      const { x, z } = pickCorridorOrField(0.92, road.roadWidth * 0.5 + 1.6, 15, 680);
+      const { height, roadDist } = terrain.sampleHeightAndRoadDist(x, z);
+      if (roadDist < road.roadWidth * 0.5 + 1.4 || height < road.waterLevel + 0.3 || height > 48) {
+        continue;
+      }
+
+      const s = 0.8 + rand() * 0.9;
+      dummy.position.set(x, height - 0.14, z);
+      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+      dummy.scale.set(s, s, s);
+      dummy.updateMatrix();
+      grassMatrices.push(dummy.matrix.clone());
+    }
+    this.spawnInstanced(assets, 'Grass', grassMatrices, resources, false, true);
+
+    // 4. Monumental Roadside Cliff Rocks (Alpine_Rocks.glb) & LowPoly_Forest groves
+    const worldGen = resources.generation;
+    void assets
+      .ensureModelLoaded('Alpine_Rocks')
+      .then(() => {
+        if (resources.generation !== worldGen) return;
+        this.placeCanyonRocks(terrain, road, assets, rand, resources);
+      })
+      .catch(() => {});
+
+    void assets
+      .ensureModelLoaded('LowPoly_Forest')
+      .then(() => {
+        if (resources.generation !== worldGen) return;
+        this.placeLowPolyForestGroves(terrain, road, assets, rand, resources);
+      })
+      .catch(() => {});
+  }
+
+  private sampleFootprint(
+    terrain: TerrainGenerator,
+    x: number,
+    z: number,
+    centerHeight: number,
+    radius: number,
+  ): { minH: number; span: number } {
+    const h1 = terrain.sampleHeightAndRoadDist(x + radius, z).height;
+    const h2 = terrain.sampleHeightAndRoadDist(x - radius, z).height;
+    const h3 = terrain.sampleHeightAndRoadDist(x, z + radius).height;
+    const h4 = terrain.sampleHeightAndRoadDist(x, z - radius).height;
+    const minH = Math.min(centerHeight, h1, h2, h3, h4);
+    const maxH = Math.max(centerHeight, h1, h2, h3, h4);
+    return { minH, span: maxH - minH };
+  }
+
+  private placeCanyonRocks(
+    terrain: TerrainGenerator,
+    road: RoadGenerator,
+    assets: AssetManager,
+    rand: () => number,
+    resources: ResourceManager,
+  ): void {
+    const raw = assets.getModelScene('Alpine_Rocks');
+    const box = new THREE.Box3().setFromObject(raw);
+    const size = new THREE.Vector3();
+    box.getSize(size);
+    const normScale = 13.5 / Math.max(1, size.x, size.z);
+
+    const dummy = new THREE.Object3D();
+    const matrices: THREE.Matrix4[] = [];
+    let attempts = 0;
+    const minDist = road.roadWidth * 0.5 + 10.5;
+
+    while (matrices.length < 22 && attempts < 280) {
+      attempts++;
+      const s = road.samples[Math.floor(rand() * road.samples.length)];
+      const side = rand() < 0.5 ? -1 : 1;
+      const lat = side * (minDist + rand() * 22);
+      const x = s.position.x + s.right.x * lat;
+      const z = s.position.z + s.right.z * lat;
+      const { height, roadDist } = terrain.sampleHeightAndRoadDist(x, z);
+      if (roadDist < minDist || height < road.waterLevel + 0.5) continue;
+
+      const { minH, span } = this.sampleFootprint(terrain, x, z, height, 5.5);
+      if (span > 5.5) continue;
+
+      const scale = normScale * (0.7 + rand() * 0.6);
+      dummy.position.set(x, minH - box.min.y * scale - 0.85, z);
+      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+      dummy.scale.set(scale, scale, scale);
+      dummy.updateMatrix();
+      matrices.push(dummy.matrix.clone());
+    }
+    this.spawnInstanced(assets, 'Alpine_Rocks', matrices, resources, true, false);
+  }
+
+  private placeLowPolyForestGroves(
+    terrain: TerrainGenerator,
+    road: RoadGenerator,
+    assets: AssetManager,
+    rand: () => number,
+    resources: ResourceManager,
+  ): void {
+    const raw = assets.getModelScene('LowPoly_Forest');
+    const box = new THREE.Box3().setFromObject(raw);
+    const size = new THREE.Vector3();
+    box.getSize(size);
+    const normScale = 18.0 / Math.max(1, size.x, size.z);
+
+    const dummy = new THREE.Object3D();
+    const matrices: THREE.Matrix4[] = [];
+    let attempts = 0;
+    const minDist = road.roadWidth * 0.5 + 15.0;
+
+    while (matrices.length < 10 && attempts < 260) {
+      attempts++;
+      const s = road.samples[Math.floor(rand() * road.samples.length)];
+      const side = rand() < 0.5 ? -1 : 1;
+      const lat = side * (minDist + rand() * 32);
+      const x = s.position.x + s.right.x * lat;
+      const z = s.position.z + s.right.z * lat;
+      const { height, roadDist } = terrain.sampleHeightAndRoadDist(x, z);
+      if (roadDist < minDist || height < road.waterLevel + 1.2 || height > 38) continue;
+
+      const { minH, span } = this.sampleFootprint(terrain, x, z, height, 8.0);
+      if (span > 3.0) continue;
+
+      const scale = normScale * (0.85 + rand() * 0.3);
+      dummy.position.set(x, minH - box.min.y * scale - 0.35, z);
+      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+      dummy.scale.set(scale, scale, scale);
+      dummy.updateMatrix();
+      matrices.push(dummy.matrix.clone());
+    }
+    this.spawnInstanced(assets, 'LowPoly_Forest', matrices, resources, true, false);
+  }
+
+  private spawnInstanced(
+    assets: AssetManager,
+    name: AnyModelName,
+    matrices: THREE.Matrix4[],
+    resources: ResourceManager,
+    castShadow: boolean,
+    windSway: boolean,
+  ): void {
+    if (matrices.length === 0) return;
+    const parts = assets.extractMeshParts(name, resources);
+
+    for (const part of parts) {
+      const mat = part.material;
+      if (windSway && mat instanceof THREE.MeshStandardMaterial) {
+        mat.onBeforeCompile = (shader) => {
+          shader.uniforms.uTime = this.grassUniformTime;
+          shader.uniforms.uWind = this.grassUniformWind;
+          shader.vertexShader = shader.vertexShader
+            .replace(
+              '#include <common>',
+              `#include <common>
+               uniform float uTime;
+               uniform float uWind;`,
+            )
+            .replace(
+              '#include <begin_vertex>',
+              `#include <begin_vertex>
+               float sway = max(0.0, position.y);
+               #ifdef USE_INSTANCING
+                 float phase = instanceMatrix[3][0] * 0.3 + instanceMatrix[3][2] * 0.25;
+               #else
+                 float phase = 0.0;
+               #endif
+               transformed.x += sin(uTime * 2.2 + phase) * 0.14 * sway * uWind;`,
+            );
+        };
+      }
+
+      const inst = new THREE.InstancedMesh(part.geometry, mat, matrices.length);
+      inst.castShadow = castShadow;
+      inst.receiveShadow = true;
+      for (let i = 0; i < matrices.length; i++) {
+        inst.setMatrixAt(i, matrices[i]);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      this.group.add(inst);
+    }
+  }
+
+  update(time: number, windStrength: number): void {
+    this.grassUniformTime.value = time;
+    this.grassUniformWind.value = windStrength;
+  }
+}

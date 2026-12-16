@@ -1,0 +1,38 @@
+{
+  "name": "altavia-3d-driving",
+  "version": "1.0.0",
+  "description": "ALTAVIA — Velora Alpine Run: 3D browser driving game built with Three.js, Rapier, TypeScript, and Vite.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Aakshcodes/testing-a-game.git"
+  },
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.21.0",
+    "gsap": "^3.15.1",
+    "howler": "^2.2.4",
+    "n8ao": "^2.1.1",
+    "postprocessing": "^6.39.6",
+    "simplex-noise": "^4.0.3",
+    "three": "^0.187.0",
+    "three-mesh-bvh": "^0.10.1"
+  },
+  "devDependencies": {
+    "@types/howler": "^2.2.13",
+    "@types/stats.js": "^0.17.4",
+    "@types/three": "^0.187.0",
+    "stats.js": "^0.17.0",
+    "tweakpane": "^4.0.5",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}
