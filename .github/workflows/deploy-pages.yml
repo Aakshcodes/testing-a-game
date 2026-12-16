@@ -22,29 +22,53 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Check GitHub Pages enablement
+        id: check_pages
+        env:
+          HAS_PAGES: ${{ github.event.repository.has_pages }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$HAS_PAGES" = "true" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::GitHub Pages is not enabled yet for this repository. Enable it once under Settings -> Pages -> Source: GitHub Actions, then re-run or push to main."
+            {
+              echo "### GitHub Pages Not Enabled Yet"
+              echo "To activate automatic deployment, open **Settings → Pages** in this repository and set **Source** to **GitHub Actions**, then run this workflow manually or push to \`main\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Checkout repository
+        if: steps.check_pages.outputs.enabled == 'true'
         uses: actions/checkout@v4
 
       - name: Setup Node.js
+        if: steps.check_pages.outputs.enabled == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
 
       - name: Install dependencies
+        if: steps.check_pages.outputs.enabled == 'true'
         run: npm ci
 
       - name: Build production bundle
+        if: steps.check_pages.outputs.enabled == 'true'
         run: npm run build
 
       - name: Setup Pages
+        if: steps.check_pages.outputs.enabled == 'true'
         uses: actions/configure-pages@v5
 
       - name: Upload artifact
+        if: steps.check_pages.outputs.enabled == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: dist
 
       - name: Deploy to GitHub Pages
+        if: steps.check_pages.outputs.enabled == 'true'
         id: deployment
         uses: actions/deploy-pages@v4
