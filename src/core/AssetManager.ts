@@ -3,28 +3,28 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ResourceManager } from '../optimization/ResourceManager';
 
-export const CORE_VELORA_MODELS = [
+export const CRITICAL_VELORA_MODELS = [
   'Vela_GT',
-  'Road_Straight',
-  'Road_PosX',
-  'Road_NegX',
-  'Chalet',
   'Guardrail',
-  'Fence',
   'Delineator',
   'Streetlamp',
+  'Chalet',
+  'Spruce',
+  'Boulder_01',
+  'Grass',
+] as const;
+
+export const SECONDARY_VELORA_MODELS = [
+  'Fir',
+  'Young_Pine',
+  'Autumn_Maple',
+  'Boulder_02',
+  'Boulder_03',
+  'Fence',
   'Cone',
   'Chevron_Left',
   'Chevron_Right',
   'Speed_50',
-  'Boulder_01',
-  'Boulder_02',
-  'Boulder_03',
-  'Spruce',
-  'Fir',
-  'Young_Pine',
-  'Autumn_Maple',
-  'Grass',
 ] as const;
 
 export const EXTRA_USER_MODELS = [
@@ -37,9 +37,28 @@ export const EXTRA_USER_MODELS = [
   'LowPoly_Forest',
 ] as const;
 
-export type CoreModelName = (typeof CORE_VELORA_MODELS)[number];
+export type CriticalModelName = (typeof CRITICAL_VELORA_MODELS)[number];
+export type SecondaryModelName = (typeof SECONDARY_VELORA_MODELS)[number];
+export type CoreModelName = CriticalModelName | SecondaryModelName;
 export type ExtraModelName = (typeof EXTRA_USER_MODELS)[number];
 export type AnyModelName = CoreModelName | ExtraModelName;
+export type NetworkProfile = 'slow' | 'medium' | 'fast';
+
+interface NetworkConnectionLike {
+  saveData?: boolean;
+  effectiveType?: string;
+}
+
+export function getNetworkProfile(): NetworkProfile {
+  if (typeof navigator === 'undefined') return 'fast';
+  const conn = (navigator as unknown as { connection?: NetworkConnectionLike }).connection;
+  if (!conn) return 'fast';
+  if (conn.saveData) return 'slow';
+  const eff = conn.effectiveType ?? '4g';
+  if (eff === 'slow-2g' || eff === '2g') return 'slow';
+  if (eff === '3g') return 'medium';
+  return 'fast';
+}
 
 export interface MeshPart {
   geometry: THREE.BufferGeometry;
@@ -47,6 +66,10 @@ export interface MeshPart {
   localMatrix: THREE.Matrix4;
   castShadow: boolean;
   receiveShadow: boolean;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
 export class AssetManager {
@@ -60,37 +83,80 @@ export class AssetManager {
     this.loader.setMeshoptDecoder(MeshoptDecoder);
   }
 
-  async loadCoreAssets(
-    onProgress?: (loaded: number, total: number, name: string) => void,
-  ): Promise<void> {
-    const total = CORE_VELORA_MODELS.length;
-    let completed = 0;
-    let cursor = 0;
-    const concurrency = 6;
-
-    const worker = async (): Promise<void> => {
-      while (cursor < CORE_VELORA_MODELS.length) {
-        const name = CORE_VELORA_MODELS[cursor++];
-        await this.ensureModelLoaded(name);
-        completed++;
-        onProgress?.(completed, total, name);
-      }
-    };
-
-    await Promise.all(Array.from({ length: concurrency }, () => worker()));
-  }
-
-  async loadExtraEnvironmentAssets(): Promise<void> {
-    for (const name of ['Alpine_Rocks', 'Alpine_Villa', 'Avenue_Road', 'Russian_Roads', 'LowPoly_Forest'] as ExtraModelName[]) {
-      await this.ensureModelLoaded(name).catch(() => null);
-    }
-  }
-
   private resolvePublicUrl(relativePath: string): string {
     const base = import.meta.env.BASE_URL || '/';
     const cleanBase = base.endsWith('/') ? base : `${base}/`;
     const cleanRel = relativePath.startsWith('/') ? relativePath.slice(1) : relativePath;
     return `${cleanBase}${cleanRel}`;
+  }
+
+  private async runWithRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
+    let lastError: unknown;
+    for (let i = 0; i < attempts; i++) {
+      try {
+        return await fn();
+      } catch (err) {
+        lastError = err;
+        if (i < attempts - 1) {
+          await sleep(350 * Math.pow(2, i));
+        }
+      }
+    }
+    throw lastError;
+  }
+
+  async loadCriticalAssets(
+    selectedVehicleModel: AnyModelName,
+    onProgress?: (loaded: number, total: number, name: string) => void,
+  ): Promise<void> {
+    const queue: AnyModelName[] = [...CRITICAL_VELORA_MODELS];
+    if (!queue.includes(selectedVehicleModel)) {
+      queue.unshift(selectedVehicleModel);
+    }
+    const total = queue.length;
+    let completed = 0;
+
+    // Limit concurrency on slow networks so critical models don't starve each other
+    const profile = getNetworkProfile();
+    const concurrency = profile === 'slow' ? 2 : profile === 'medium' ? 4 : 8;
+    let cursor = 0;
+
+    const worker = async () => {
+      while (cursor < queue.length) {
+        const name = queue[cursor++];
+        try {
+          await this.ensureModelLoaded(name);
+        } catch (err) {
+          if (name === selectedVehicleModel) {
+            throw err;
+          }
+          // Non-vehicle props fail gracefully so weak networks never block game startup
+          console.warn(`Optional critical prop skipped (${name}):`, err);
+        }
+        completed++;
+        onProgress?.(completed, total, name);
+      }
+    };
+
+    await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, () => worker()));
+  }
+
+  async loadSecondaryAssets(): Promise<void> {
+    const profile = getNetworkProfile();
+    const concurrency = profile === 'slow' ? 1 : profile === 'medium' ? 2 : 4;
+    const queue: AnyModelName[] = [...SECONDARY_VELORA_MODELS];
+    if (profile !== 'slow') {
+      queue.push('Alpine_Villa', 'Alpine_Rocks', 'LowPoly_Forest', 'Road_Roller_ARP35');
+    }
+
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < queue.length) {
+        const name = queue[cursor++];
+        await this.ensureModelLoaded(name).catch(() => null);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, () => worker()));
   }
 
   async ensureModelLoaded(name: AnyModelName): Promise<THREE.Group> {
@@ -100,24 +166,16 @@ export class AssetManager {
     let promise = this.loadingPromises.get(name);
     if (!promise) {
       const url = this.resolvePublicUrl(`Models/${name}.glb`);
-      const attemptLoad = async (): Promise<THREE.Group> => {
-        try {
-          const gltf = await this.loader.loadAsync(url);
+      promise = this.runWithRetry(() => this.loader.loadAsync(url), 3)
+        .then((gltf) => {
           gltf.scene.updateMatrixWorld(true);
           this.scenes.set(name, gltf.scene);
           return gltf.scene;
-        } catch (err) {
-          await new Promise((r) => setTimeout(r, 150));
-          const gltf = await this.loader.loadAsync(url);
-          gltf.scene.updateMatrixWorld(true);
-          this.scenes.set(name, gltf.scene);
-          return gltf.scene;
-        }
-      };
-      promise = attemptLoad().catch((err) => {
-        this.loadingPromises.delete(name);
-        throw err;
-      });
+        })
+        .catch((err) => {
+          this.loadingPromises.delete(name);
+          throw err;
+        });
       this.loadingPromises.set(name, promise);
     }
     return promise;
@@ -128,7 +186,7 @@ export class AssetManager {
     const cached = this.textures.get(resolved);
     if (cached) return cached;
     try {
-      const tex = await this.texLoader.loadAsync(resolved);
+      const tex = await this.runWithRetry(() => this.texLoader.loadAsync(resolved), 3);
       tex.wrapS = THREE.RepeatWrapping;
       tex.wrapT = THREE.RepeatWrapping;
       tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
@@ -178,6 +236,7 @@ export class AssetManager {
   }
 
   extractMeshParts(name: AnyModelName, resources: ResourceManager): MeshPart[] {
+    if (!this.scenes.has(name)) return [];
     const root = this.getModelScene(name);
     root.updateMatrixWorld(true);
     const parts: MeshPart[] = [];

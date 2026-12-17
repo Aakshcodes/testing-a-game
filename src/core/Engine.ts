@@ -61,6 +61,9 @@ export class Engine {
   private elapsedTime = 0;
   private prevSpeedMps = 0;
   private adaptiveCheckTimer = 0;
+  private avgFrameMs = 16.7;
+  private slowQualityChecks = 0;
+  private autoScaledQuality = false;
   private spawnToken = 0;
   private worldToken = 0;
   private readonly tmpForward = new THREE.Vector3();
@@ -86,7 +89,7 @@ export class Engine {
       this.state.activeRendererLabel = 'Canvas 2D Fallback';
     }
 
-    this.weather = new WeatherSystem(new ResourceManager());
+    this.weather = new WeatherSystem(new ResourceManager(), QUALITY_CONFIG[this.state.settings.quality].rainCount);
     this.scene.add(this.weather.rainPoints);
     this.scene.add(this.worldGroup);
 
@@ -129,7 +132,10 @@ export class Engine {
     this.menus.setLoadingProgress(10, 'Initializing Rapier 120 Hz physics...');
     this.physics = await PhysicsWorld.create();
 
-    await this.assets.loadCoreAssets((done, total, name) => {
+    const selectedSpec =
+      VEHICLE_ROSTER.find((v) => v.id === this.state.selectedVehicleId) ?? VEHICLE_ROSTER[0];
+
+    await this.assets.loadCriticalAssets(selectedSpec.modelName, (done, total, name) => {
       const pct = 15 + Math.round((done / total) * 55);
       this.menus.setLoadingProgress(pct, `Loading ${name}.glb (${done}/${total})...`);
     });
@@ -137,14 +143,14 @@ export class Engine {
     this.menus.setLoadingProgress(75, 'Constructing alpine pass & procedural PBR maps...');
     this.buildWorld(this.state.selectedRouteId);
 
-    this.menus.setLoadingProgress(90, 'Positioning Vela GT on start grid...');
+    this.menus.setLoadingProgress(90, `Positioning ${selectedSpec.name} on start grid...`);
     await this.spawnPlayerVehicle();
 
     this.menus.setLoadingProgress(98, 'Tuning golden-hour lighting...');
     this.applySettings();
 
-    // Background-warm extra user assets (Villa, Rocks, Forest, Avenue/Russian Roads)
-    void this.assets.loadExtraEnvironmentAssets();
+    // Stream remaining trees, signs & optional landmarks in the background after Title is live
+    void this.assets.loadSecondaryAssets();
 
     if (import.meta.env.DEV) {
       await this.initDevTools();
@@ -284,8 +290,10 @@ export class Engine {
       this.worldResources,
       anisotropy,
       terrainTexSize,
+      q.terrainSegments,
+      q.terrainCastShadow,
     );
-    this.water = new Water(this.road.waterLevel, this.road.lakeCenter, this.worldResources);
+    this.water = new Water(this.road.waterLevel, this.road.lakeCenter, this.worldResources, q.waterSegments);
     this.vegetation = new Vegetation(
       this.terrain,
       this.road,
@@ -550,14 +558,30 @@ export class Engine {
   private renderFrame(frameDt: number, alpha: number): void {
     this.debugPanel?.begin();
     this.elapsedTime += frameDt;
+    const frameMs = Math.min(100, Math.max(1, frameDt * 1000));
+    this.avgFrameMs = this.avgFrameMs * 0.92 + frameMs * 0.08;
 
-    if (this.renderer && this.state.settings.quality === 'adaptive') {
+    if (this.renderer && (this.state.phase === 'playing' || this.state.phase === 'title')) {
       this.adaptiveCheckTimer += frameDt;
-      if (this.adaptiveCheckTimer > 1.2) {
+      if (this.adaptiveCheckTimer > 1.4) {
         this.adaptiveCheckTimer = 0;
-        const resized = this.renderer.stepAdaptiveResolution(frameDt * 1000, this.state.settings);
-        if (resized) {
-          this.postProcessing?.resize(window.innerWidth, window.innerHeight);
+        if (this.state.settings.quality === 'adaptive') {
+          const resized = this.renderer.stepAdaptiveResolution(this.avgFrameMs, this.state.settings);
+          if (resized) {
+            this.postProcessing?.resize(window.innerWidth, window.innerHeight);
+          }
+        } else if (this.state.settings.quality === 'high' && !this.autoScaledQuality) {
+          if (this.avgFrameMs > 29.0) {
+            this.slowQualityChecks++;
+            if (this.slowQualityChecks >= 2) {
+              this.autoScaledQuality = true;
+              this.state.settings.quality = 'adaptive';
+              this.applySettings();
+              this.bus.emit('toast', { message: 'ADAPTIVE GRAPHICS ENABLED FOR SMOOTH FPS' });
+            }
+          } else {
+            this.slowQualityChecks = 0;
+          }
         }
       }
     }

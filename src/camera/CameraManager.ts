@@ -38,9 +38,11 @@ export class CameraManager {
   private readonly tmpLookTarget = new THREE.Vector3();
   private readonly tmpDir = new THREE.Vector3();
   private readonly tmpForward = new THREE.Vector3();
+  private readonly tmpFlatForward = new THREE.Vector3();
   private readonly tmpRight = new THREE.Vector3();
   private readonly tmpUp = new THREE.Vector3();
   private readonly _originScratch = new THREE.Vector3();
+  private readonly _lookScratch = new THREE.Vector3();
 
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(52, aspect, 0.12, 1900);
@@ -100,15 +102,15 @@ export class CameraManager {
     this.tmpDesiredPos
       .copy(vehicleRoot.position)
       .addScaledVector(this.tmpForward, -backDist)
-      .addScaledVector(this.tmpRight, sideOffset + drift)
-      .add(new THREE.Vector3(0, height, 0));
+      .addScaledVector(this.tmpRight, sideOffset + drift);
+    this.tmpDesiredPos.y += height;
 
     // In portrait, push look target slightly lower so the car sits comfortably above the bottom CTA
     this.tmpLookTarget
       .copy(vehicleRoot.position)
       .addScaledVector(this.tmpForward, isPortrait ? 1.2 : 1.8)
-      .addScaledVector(this.tmpRight, isPortrait ? -0.1 : -0.45)
-      .add(new THREE.Vector3(0, isPortrait ? 0.35 : 0.65, 0));
+      .addScaledVector(this.tmpRight, isPortrait ? -0.1 : -0.45);
+    this.tmpLookTarget.y += isPortrait ? 0.35 : 0.65;
 
     this.camera.position.copy(this.tmpDesiredPos);
     this.camera.lookAt(this.tmpLookTarget);
@@ -139,8 +141,8 @@ export class CameraManager {
 
     this.computeDesiredPose(vehicleRoot, 0, 0, settings, dt);
     this.camera.position.lerpVectors(this.swoopStartPos, this.tmpDesiredPos, ease);
-    const look = new THREE.Vector3().lerpVectors(this.swoopStartLook, this.tmpLookTarget, ease);
-    this.camera.lookAt(look);
+    this._lookScratch.lerpVectors(this.swoopStartLook, this.tmpLookTarget, ease);
+    this.camera.lookAt(this._lookScratch);
 
     const chaseFov = this.camera.aspect < 1 ? 62 : 55;
     this.camera.fov = THREE.MathUtils.lerp(46, chaseFov, ease);
@@ -276,7 +278,7 @@ export class CameraManager {
       return { posSmoothing: 25, lookSmoothing: 25 };
     }
 
-    const flatFwd = this.tmpForward.clone();
+    const flatFwd = this.tmpFlatForward.copy(this.tmpForward);
     flatFwd.y = THREE.MathUtils.clamp(flatFwd.y, -0.32, 0.32);
     flatFwd.normalize();
 
@@ -302,15 +304,15 @@ export class CameraManager {
     this.tmpDesiredPos
       .copy(this.tmpTargetPos)
       .addScaledVector(flatFwd, -(backDist + this.accelOffset))
-      .addScaledVector(this.tmpRight, sideOffset)
-      .add(new THREE.Vector3(0, heightOffset, 0));
+      .addScaledVector(this.tmpRight, sideOffset);
+    this.tmpDesiredPos.y += heightOffset;
 
     // Compose car in lower-middle leaving the road ahead clearly readable
     this.tmpLookTarget
       .copy(this.tmpTargetPos)
       .addScaledVector(this.tmpForward, isPortrait ? 6.5 : 8.5)
-      .addScaledVector(this.tmpRight, turnLookAhead)
-      .add(new THREE.Vector3(0, isPortrait ? 0.65 : 0.85, 0));
+      .addScaledVector(this.tmpRight, turnLookAhead);
+    this.tmpLookTarget.y += isPortrait ? 0.65 : 0.85;
 
     return { posSmoothing, lookSmoothing };
   }

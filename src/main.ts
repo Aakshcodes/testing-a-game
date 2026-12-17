@@ -1,7 +1,18 @@
 import './styles/main.css';
 import { Engine } from './core/Engine';
 
+function registerOfflineCache(): void {
+  if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return;
+  const base = import.meta.env.BASE_URL || '/';
+  const swUrl = `${base.endsWith('/') ? base : `${base}/`}sw.js`;
+  void navigator.serviceWorker.register(swUrl).catch(() => {
+    // Service worker registration is optional
+  });
+}
+
 async function bootstrap(): Promise<void> {
+  registerOfflineCache();
+
   const app = document.getElementById('app');
   if (!app) return;
 

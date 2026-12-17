@@ -36,11 +36,12 @@ Scalable, cross-device 3D browser driving simulation and alpine time trial built
 
 ## Key Features
 
-- **Cross-Device Scalability & Responsiveness**:
-  - Automatic capability detection (`High` up to `1024px` PBR maps / `16x` anisotropy / `2048` shadows, `Adaptive` dynamic resolution scaling, and `Battery Saver`), WebGL context loss/recovery handling, `visualViewport` resize tracking, and automatic Canvas 2D fallback when WebGL 2 is unavailable.
+- **Cross-Device & Weak-Network Optimization**:
+  - Automatic capability detection (`High` up to `768px` PBR maps / `16x` anisotropy / `2048` shadows, `Adaptive` dynamic resolution scaling + automatic FPS guardian when frame times exceed 29 ms, and `Battery Saver`), WebGL context loss/recovery handling, `visualViewport` resize tracking, and Canvas 2D fallback when WebGL 2 is unavailable.
+  - Network-aware progressive asset streaming (`AssetManager` loads only the active vehicle + 7 critical props to launch, streams secondary foliage/landmarks in the background with exponential-backoff retries, and respects `navigator.connection.saveData` / `2g`), paired with an offline/repeat-visit Service Worker (`public/sw.js`) and immutable CDN headers (`vercel.json`).
   - Responsive layout across desktop, ultrawide, tablet, portrait phone, and compact landscape phone viewports with safe-area padding, scrollable selector chips, and simultaneous multi-touch pointer-captured controls + Gamepad API support.
-- **High-Resolution PBR Graphics & Atmospheric Skies**:
-  - Procedural `1024×1024` (High) / `512×512` (Adaptive/Battery) road & terrain albedo, roughness, and height-derived normal maps, clearcoat `MeshPhysicalMaterial` automotive paint and glass, and dynamic wet asphalt reflections.
+- **High-Resolution PBR Graphics & Custom Shaders**:
+  - Procedural road & terrain albedo, roughness, and height-derived normal maps, custom `onBeforeCompile` wet-puddle mirror sheen & aggregate sparkle on asphalt, stratified cliff rock & snow glint on terrain, clearcoat `MeshPhysicalMaterial` automotive paint and glass.
   - Multi-stop atmospheric sky shader with solar Mie scattering, sculpted sun-lit clouds, layered mountain silhouettes, 3D starfield + Milky Way + moon, PMREM reflections, and **6 Time Zones**: *Golden Hour*, *Alpine Dawn*, *High Alpine Day*, *Alpenglow Sunset*, *Blue Hour*, and *Starlit Night*.
 - **120 Hz Rapier Vehicle Physics**:
   - `1/120s` fixed physics timestep with bounded catch-up, render interpolation, 4-wheel suspension rays, speed-sensitive steering, aerodynamic drag/downforce, handbrake drifting, and gate recovery.

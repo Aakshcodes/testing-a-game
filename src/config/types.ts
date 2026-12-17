@@ -90,6 +90,10 @@ export interface QualityTierConfig {
   treeCount: number;
   grassCount: number;
   textureSize: number;
+  terrainSegments: number;
+  waterSegments: number;
+  rainCount: number;
+  terrainCastShadow: boolean;
   bloom: boolean;
   smaa: boolean;
   n8ao: boolean;

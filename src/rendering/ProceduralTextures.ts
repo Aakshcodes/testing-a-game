@@ -65,10 +65,89 @@ function buildNormalFromHeight(
 }
 
 export class ProceduralTextures {
+  private static createRoadAuxiliaryMaps(
+    resources: ResourceManager,
+    maxAnisotropy: number,
+    size: number,
+    rand: (x: number, y: number) => number,
+    heightField?: Float32Array,
+  ): { normalMap: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture; shoulderMap: THREE.CanvasTexture } {
+    const hf = heightField ?? (() => {
+      const data = new Float32Array(size * size);
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+          const fine = rand(x, y);
+          const med = rand(Math.floor(x * 0.45), Math.floor(y * 0.45));
+          data[y * size + x] = fine * 0.6 + med * 0.4;
+        }
+      }
+      return data;
+    })();
+
+    const roughCanvas = document.createElement('canvas');
+    roughCanvas.width = size;
+    roughCanvas.height = size;
+    const rCtx = roughCanvas.getContext('2d')!;
+    const rImg = rCtx.createImageData(size, size);
+    const rd = rImg.data;
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        const grain = hf[y * size + x];
+        const trackA = Math.exp(-Math.pow((u - 0.27) * 10, 2));
+        const trackB = Math.exp(-Math.pow((u - 0.73) * 10, 2));
+        const wear = Math.max(trackA, trackB);
+        const val = Math.max(0, Math.min(255, Math.round((0.9 - wear * 0.3 + (grain - 0.5) * 0.16) * 255)));
+        const idx = (y * size + x) * 4;
+        rd[idx] = val;
+        rd[idx + 1] = val;
+        rd[idx + 2] = val;
+        rd[idx + 3] = 255;
+      }
+    }
+    rCtx.putImageData(rImg, 0, 0);
+    const roughnessMap = resources.trackTexture(new THREE.CanvasTexture(roughCanvas));
+    roughnessMap.wrapS = THREE.RepeatWrapping;
+    roughnessMap.wrapT = THREE.RepeatWrapping;
+    roughnessMap.anisotropy = maxAnisotropy;
+
+    const normalMap = buildNormalFromHeight(hf, size, 2.8, resources);
+    normalMap.anisotropy = maxAnisotropy;
+
+    const shSize = Math.max(256, Math.floor(size * 0.5));
+    const shCanvas = document.createElement('canvas');
+    shCanvas.width = shSize;
+    shCanvas.height = shSize;
+    const sCtx = shCanvas.getContext('2d')!;
+    const sImg = sCtx.createImageData(shSize, shSize);
+    const sd = sImg.data;
+    for (let y = 0; y < shSize; y++) {
+      for (let x = 0; x < shSize; x++) {
+        const fine = rand(x * 1.3, y * 1.3);
+        const clump = rand(Math.floor(x / 3), Math.floor(y / 3));
+        const stone = fine > 0.92 ? 0.22 : 0;
+        const g = fine * 0.62 + clump * 0.38 + stone;
+        const idx = (y * shSize + x) * 4;
+        sd[idx] = Math.min(255, Math.round(70 + g * 38));
+        sd[idx + 1] = Math.min(255, Math.round(66 + g * 34));
+        sd[idx + 2] = Math.min(255, Math.round(58 + g * 28));
+        sd[idx + 3] = 255;
+      }
+    }
+    sCtx.putImageData(sImg, 0, 0);
+    const shoulderMap = resources.trackTexture(new THREE.CanvasTexture(shCanvas));
+    shoulderMap.wrapS = THREE.RepeatWrapping;
+    shoulderMap.wrapT = THREE.RepeatWrapping;
+    shoulderMap.colorSpace = THREE.SRGBColorSpace;
+    shoulderMap.anisotropy = maxAnisotropy;
+
+    return { normalMap, roughnessMap, shoulderMap };
+  }
+
   static createRoadTextures(
     resources: ResourceManager,
     maxAnisotropy: number,
-    size = 1024,
+    size = 768,
   ): RoadTextureSet {
     const rand = createHash(42);
     const heightField = new Float32Array(size * size);
@@ -151,67 +230,8 @@ export class ProceduralTextures {
     colorMap.colorSpace = THREE.SRGBColorSpace;
     colorMap.anisotropy = maxAnisotropy;
 
-    // 2. Calibrated Roughness Map (polished tyre tracks ~0.52, coarse aggregate ~0.92)
-    const roughCanvas = document.createElement('canvas');
-    roughCanvas.width = size;
-    roughCanvas.height = size;
-    const rCtx = roughCanvas.getContext('2d')!;
-    const rImg = rCtx.createImageData(size, size);
-    const rd = rImg.data;
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        const u = x / size;
-        const grain = heightField[y * size + x];
-        const trackA = Math.exp(-Math.pow((u - 0.27) * 10, 2));
-        const trackB = Math.exp(-Math.pow((u - 0.73) * 10, 2));
-        const wear = Math.max(trackA, trackB);
-        const val = Math.max(0, Math.min(255, Math.round((0.90 - wear * 0.30 + (grain - 0.5) * 0.16) * 255)));
-        const idx = (y * size + x) * 4;
-        rd[idx] = val;
-        rd[idx + 1] = val;
-        rd[idx + 2] = val;
-        rd[idx + 3] = 255;
-      }
-    }
-    rCtx.putImageData(rImg, 0, 0);
-    const roughnessMap = resources.trackTexture(new THREE.CanvasTexture(roughCanvas));
-    roughnessMap.wrapS = THREE.RepeatWrapping;
-    roughnessMap.wrapT = THREE.RepeatWrapping;
-    roughnessMap.anisotropy = maxAnisotropy;
-
-    // 3. Normal Map from aggregate height field
-    const normalMap = buildNormalFromHeight(heightField, size, 2.8, resources);
-    normalMap.anisotropy = maxAnisotropy;
-
-    // 4. Rough Gravel & Earth Shoulder Map
-    const shSize = Math.max(256, Math.floor(size * 0.5));
-    const shCanvas = document.createElement('canvas');
-    shCanvas.width = shSize;
-    shCanvas.height = shSize;
-    const sCtx = shCanvas.getContext('2d')!;
-    const sImg = sCtx.createImageData(shSize, shSize);
-    const sd = sImg.data;
-    for (let y = 0; y < shSize; y++) {
-      for (let x = 0; x < shSize; x++) {
-        const fine = rand(x * 1.3, y * 1.3);
-        const clump = rand(Math.floor(x / 3), Math.floor(y / 3));
-        const stone = fine > 0.92 ? 0.22 : 0;
-        const g = fine * 0.62 + clump * 0.38 + stone;
-        const idx = (y * shSize + x) * 4;
-        sd[idx] = Math.min(255, Math.round(70 + g * 38));
-        sd[idx + 1] = Math.min(255, Math.round(66 + g * 34));
-        sd[idx + 2] = Math.min(255, Math.round(58 + g * 28));
-        sd[idx + 3] = 255;
-      }
-    }
-    sCtx.putImageData(sImg, 0, 0);
-    const shoulderMap = resources.trackTexture(new THREE.CanvasTexture(shCanvas));
-    shoulderMap.wrapS = THREE.RepeatWrapping;
-    shoulderMap.wrapT = THREE.RepeatWrapping;
-    shoulderMap.colorSpace = THREE.SRGBColorSpace;
-    shoulderMap.anisotropy = maxAnisotropy;
-
-    return { colorMap, normalMap, roughnessMap, shoulderMap };
+    const aux = ProceduralTextures.createRoadAuxiliaryMaps(resources, maxAnisotropy, size, rand, heightField);
+    return { colorMap, ...aux };
   }
 
   static createTerrainDetailTextures(
@@ -285,10 +305,10 @@ export class ProceduralTextures {
   static createAvenueTextures(
     resources: ResourceManager,
     maxAnisotropy: number,
-    size = 1024,
+    size = 768,
   ): RoadTextureSet {
-    const base = ProceduralTextures.createRoadTextures(resources, maxAnisotropy, size);
     const rand = createHash(77);
+    const aux = ProceduralTextures.createRoadAuxiliaryMaps(resources, maxAnisotropy, size, rand);
     const scale = size / 512;
 
     const canvas = document.createElement('canvas');
@@ -325,16 +345,16 @@ export class ProceduralTextures {
 
     return {
       colorMap,
-      normalMap: base.normalMap,
-      roughnessMap: base.roughnessMap,
-      shoulderMap: base.shoulderMap,
+      normalMap: aux.normalMap,
+      roughnessMap: aux.roughnessMap,
+      shoulderMap: aux.shoulderMap,
     };
   }
 
   static createCobbleTextures(
     resources: ResourceManager,
     maxAnisotropy: number,
-    size = 1024,
+    size = 768,
   ): RoadTextureSet {
     const rand = createHash(202);
     const heightField = new Float32Array(size * size);
@@ -390,13 +410,13 @@ export class ProceduralTextures {
 
     const normalMap = buildNormalFromHeight(heightField, size, 3.2, resources);
     normalMap.anisotropy = maxAnisotropy;
-    const base = ProceduralTextures.createRoadTextures(resources, maxAnisotropy, size);
+    const aux = ProceduralTextures.createRoadAuxiliaryMaps(resources, maxAnisotropy, size, rand, heightField);
 
     return {
       colorMap,
       normalMap,
-      roughnessMap: base.roughnessMap,
-      shoulderMap: base.shoulderMap,
+      roughnessMap: aux.roughnessMap,
+      shoulderMap: aux.shoulderMap,
     };
   }
 

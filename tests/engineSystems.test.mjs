@@ -40,6 +40,9 @@ test('Vehicle, route, road style, and quality registries are valid and unique', 
 
   assert.ok(QUALITY_CONFIG.high.dprCap >= QUALITY_CONFIG.adaptive.dprCap);
   assert.ok(QUALITY_CONFIG.adaptive.dprCap >= QUALITY_CONFIG.battery.dprCap);
+  assert.ok(QUALITY_CONFIG.high.terrainSegments >= QUALITY_CONFIG.adaptive.terrainSegments);
+  assert.ok(QUALITY_CONFIG.adaptive.terrainSegments >= QUALITY_CONFIG.battery.terrainSegments);
+  assert.ok(QUALITY_CONFIG.high.textureSize >= QUALITY_CONFIG.battery.textureSize);
   assert.equal(DEFAULT_SETTINGS.quality, 'high');
   assert.equal(TIME_ZONE_OPTIONS.length, 6);
   assert.equal(new Set(TIME_ZONE_OPTIONS.map((t) => t.id)).size, 6);

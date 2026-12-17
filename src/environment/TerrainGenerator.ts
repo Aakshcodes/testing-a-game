@@ -22,7 +22,7 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 export class TerrainGenerator {
   readonly mesh: THREE.Mesh;
   readonly worldSize = 1300;
-  readonly segments = 220;
+  readonly segments: number;
   private readonly noise2D: (x: number, y: number) => number;
   private readonly road: RoadGenerator;
 
@@ -33,8 +33,11 @@ export class TerrainGenerator {
     resources: ResourceManager,
     maxAnisotropy: number,
     textureSize = 512,
+    segments = 160,
+    castShadow = true,
   ) {
     this.road = road;
+    this.segments = segments;
     this.noise2D = createNoise2D(seededRandom(preset.seed));
 
     const geo = new THREE.PlaneGeometry(this.worldSize, this.worldSize, this.segments, this.segments);
@@ -101,16 +104,49 @@ export class TerrainGenerator {
         vertexColors: true,
         map: detail.map,
         normalMap: detail.normalMap,
-        normalScale: new THREE.Vector2(0.45, 0.45),
+        normalScale: new THREE.Vector2(0.5, 0.5),
         roughnessMap: detail.roughnessMap,
         roughness: 0.94,
         metalness: 0.02,
       }),
     );
 
+    mat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           varying vec3 vTerrainWorldPos;
+           varying vec3 vTerrainWorldNormal;`,
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+           vTerrainWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+           vTerrainWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`,
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           varying vec3 vTerrainWorldPos;
+           varying vec3 vTerrainWorldNormal;`,
+        )
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+           float slope = 1.0 - clamp(abs(vTerrainWorldNormal.y), 0.0, 1.0);
+           float strata = sin(vTerrainWorldPos.y * 1.35 + sin(vTerrainWorldPos.x * 0.07 + vTerrainWorldPos.z * 0.07) * 1.4);
+           diffuseColor.rgb *= mix(1.0, 0.88 + strata * 0.12, smoothstep(0.22, 0.56, slope));
+           float snowElev = smoothstep(42.0, 64.0, vTerrainWorldPos.y);
+           float glint = step(0.96, fract(sin(dot(floor(vTerrainWorldPos.xz * 14.0), vec2(41.1, 91.7))) * 19384.2));
+           diffuseColor.rgb += vec3(0.08, 0.09, 0.11) * glint * snowElev;`,
+        );
+    };
+
     this.mesh = new THREE.Mesh(geo, mat);
     this.mesh.receiveShadow = true;
-    this.mesh.castShadow = true;
+    this.mesh.castShadow = castShadow;
     this.mesh.name = 'AlpineTerrain';
 
     physics.addStaticTrimesh(geo, 0.76, 0.03);

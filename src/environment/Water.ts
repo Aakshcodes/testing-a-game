@@ -5,8 +5,13 @@ export class Water {
   readonly mesh: THREE.Mesh;
   private readonly material: THREE.ShaderMaterial;
 
-  constructor(waterLevel: number, center: THREE.Vector3, resources: ResourceManager) {
-    const geo = resources.trackGeometry(new THREE.PlaneGeometry(340, 340, 96, 96));
+  constructor(
+    waterLevel: number,
+    center: THREE.Vector3,
+    resources: ResourceManager,
+    segments = 48,
+  ) {
+    const geo = resources.trackGeometry(new THREE.PlaneGeometry(340, 340, segments, segments));
     geo.rotateX(-Math.PI / 2);
 
     this.material = resources.trackMaterial(

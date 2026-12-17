@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ROAD_STYLES, RoadStyleId, RoutePreset } from '../config/GameConfig';
-import { AssetManager, CoreModelName } from '../core/AssetManager';
+import { AnyModelName, AssetManager } from '../core/AssetManager';
 import { ResourceManager } from '../optimization/ResourceManager';
 import { PhysicsWorld } from '../physics/PhysicsWorld';
 import { ProceduralTextures } from '../rendering/ProceduralTextures';
@@ -28,7 +28,7 @@ export interface CheckpointData {
 function addInstancedModelGroup(
   parent: THREE.Group,
   assets: AssetManager,
-  name: CoreModelName,
+  name: AnyModelName,
   matrices: THREE.Matrix4[],
   resources: ResourceManager,
   castShadow = true,
@@ -70,6 +70,7 @@ export class RoadGenerator {
   private gridBuckets = new Map<string, number[]>();
   private readonly cellSize = 28;
   private lampLedMaterials: THREE.MeshStandardMaterial[] = [];
+  private roadWetUniform = { value: 0 };
 
   constructor(
     preset: RoutePreset,
@@ -88,10 +89,6 @@ export class RoadGenerator {
     const styleCfg = ROAD_STYLES.find((s) => s.id === roadStyle) ?? ROAD_STYLES[0];
     this.roadWidth = styleCfg.width;
     this.baseGripMultiplier = styleCfg.gripMultiplier;
-
-    assets.getModelScene('Road_Straight');
-    assets.getModelScene('Road_PosX');
-    assets.getModelScene('Road_NegX');
 
     const controlPoints = this.buildControlPoints(preset);
     this.curve = new THREE.CatmullRomCurve3(controlPoints, preset.closedLoop, 'centripetal', 0.5);
@@ -160,13 +157,49 @@ export class RoadGenerator {
       new THREE.MeshStandardMaterial({
         map: texSet.colorMap,
         normalMap: texSet.normalMap,
-        normalScale: new THREE.Vector2(0.65, 0.65),
+        normalScale: new THREE.Vector2(0.7, 0.7),
         roughnessMap: texSet.roughnessMap,
         roughness: 0.9,
         metalness: 0.05,
-        envMapIntensity: 0.95,
+        envMapIntensity: 1.05,
       }),
     );
+
+    this.roadMaterial.onBeforeCompile = (shader) => {
+      shader.uniforms.uWetness = this.roadWetUniform;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           varying vec3 vRoadWorldPos;`,
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+           vRoadWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           uniform float uWetness;
+           varying vec3 vRoadWorldPos;`,
+        )
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+           float aggSparkle = fract(sin(dot(floor(vRoadWorldPos.xz * 24.0), vec2(12.9898, 78.233))) * 43758.5453);
+           diffuseColor.rgb *= 0.95 + step(0.92, aggSparkle) * 0.13;
+           diffuseColor.rgb *= mix(1.0, 0.64, clamp(uWetness, 0.0, 1.0));`,
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+           float puddleWave = sin(vRoadWorldPos.x * 0.17 + vRoadWorldPos.z * 0.11) * cos(vRoadWorldPos.z * 0.23 - vRoadWorldPos.x * 0.13);
+           float puddleMask = smoothstep(0.16, 0.56, puddleWave) * clamp(uWetness, 0.0, 1.0);
+           roughnessFactor = mix(roughnessFactor, 0.09, puddleMask * 0.92);`,
+        );
+    };
 
     this.shoulderMaterial = resources.trackMaterial(
       new THREE.MeshStandardMaterial({
@@ -459,19 +492,43 @@ export class RoadGenerator {
       coneMats.push(dummy.matrix.clone());
     }
 
-    addInstancedModelGroup(this.group, assets, 'Guardrail', guardrailMats, resources, true);
-    addInstancedModelGroup(this.group, assets, 'Delineator', delineatorMats, resources, false);
-    const lampMatList = addInstancedModelGroup(this.group, assets, 'Streetlamp', lampMats, resources, true);
-    for (const m of lampMatList) {
-      if (m instanceof THREE.MeshStandardMaterial && m.name.toLowerCase().includes('led')) {
-        this.lampLedMaterials.push(m);
+    const placeOrStreamProp = (
+      name: AnyModelName,
+      mats: THREE.Matrix4[],
+      castShadow: boolean,
+      onMaterials?: (list: THREE.Material[]) => void,
+    ) => {
+      if (mats.length === 0) return;
+      if (assets.hasModel(name)) {
+        const list = addInstancedModelGroup(this.group, assets, name, mats, resources, castShadow);
+        onMaterials?.(list);
+        return;
       }
-    }
-    addInstancedModelGroup(this.group, assets, 'Chevron_Left', chevronLeftMats, resources, true);
-    addInstancedModelGroup(this.group, assets, 'Chevron_Right', chevronRightMats, resources, true);
-    addInstancedModelGroup(this.group, assets, 'Speed_50', speed50Mats, resources, true);
-    addInstancedModelGroup(this.group, assets, 'Fence', fenceMats, resources, true);
-    addInstancedModelGroup(this.group, assets, 'Cone', coneMats, resources, true);
+      const gen = resources.generation;
+      void assets
+        .ensureModelLoaded(name)
+        .then(() => {
+          if (resources.generation !== gen) return;
+          const list = addInstancedModelGroup(this.group, assets, name, mats, resources, castShadow);
+          onMaterials?.(list);
+        })
+        .catch(() => {});
+    };
+
+    placeOrStreamProp('Guardrail', guardrailMats, true);
+    placeOrStreamProp('Delineator', delineatorMats, false);
+    placeOrStreamProp('Streetlamp', lampMats, true, (lampMatList) => {
+      for (const m of lampMatList) {
+        if (m instanceof THREE.MeshStandardMaterial && m.name.toLowerCase().includes('led')) {
+          this.lampLedMaterials.push(m);
+        }
+      }
+    });
+    placeOrStreamProp('Chevron_Left', chevronLeftMats, true);
+    placeOrStreamProp('Chevron_Right', chevronRightMats, true);
+    placeOrStreamProp('Speed_50', speed50Mats, true);
+    placeOrStreamProp('Fence', fenceMats, true);
+    placeOrStreamProp('Cone', coneMats, true);
   }
 
   private buildCheckpoints(gateCount: number): void {
@@ -504,10 +561,11 @@ export class RoadGenerator {
   }
 
   setWetness(wetness: number): void {
+    this.roadWetUniform.value = wetness;
     const baseRough = this.roadStyle === 'snow' ? 0.72 : 0.9;
-    this.roadMaterial.roughness = THREE.MathUtils.lerp(baseRough, 0.28, wetness);
+    this.roadMaterial.roughness = THREE.MathUtils.lerp(baseRough, 0.34, wetness);
     this.roadMaterial.metalness = THREE.MathUtils.lerp(0.05, 0.24, wetness);
-    this.roadMaterial.envMapIntensity = THREE.MathUtils.lerp(0.95, 1.85, wetness);
+    this.roadMaterial.envMapIntensity = THREE.MathUtils.lerp(1.05, 1.9, wetness);
   }
 
   getNearestRoadInfo(x: number, z: number): { distanceSq: number; sample: RoadSample } {

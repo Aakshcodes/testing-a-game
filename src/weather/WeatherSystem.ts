@@ -7,13 +7,14 @@ export class WeatherSystem {
   wetness = 0;
   windStrength = 1.0;
 
-  private readonly rainCount = 1600;
+  private rainCount: number;
   private readonly boxSize = 70;
   private readonly boxHeight = 36;
   private positions: Float32Array;
   private active = false;
 
-  constructor(resources: ResourceManager) {
+  constructor(resources: ResourceManager, rainCount = 1200) {
+    this.rainCount = rainCount;
     this.positions = new Float32Array(this.rainCount * 3);
     for (let i = 0; i < this.rainCount; i++) {
       this.positions[i * 3] = (Math.random() - 0.5) * this.boxSize;

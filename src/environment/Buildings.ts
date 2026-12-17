@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AssetManager } from '../core/AssetManager';
+import { AssetManager, getNetworkProfile } from '../core/AssetManager';
 import { ResourceManager } from '../optimization/ResourceManager';
 import { PhysicsWorld } from '../physics/PhysicsWorld';
 import { RoadGenerator } from './RoadGenerator';
@@ -19,20 +19,39 @@ export class Buildings {
     this.group.name = 'BuildingsAndLandmarks';
 
     this.buildStartGantry(road, physics, resources);
-    this.placeVeloraChalet(road, terrain, assets, physics, resources);
+    const worldGen = resources.generation;
+
+    if (assets.hasModel('Chalet')) {
+      this.placeVeloraChalet(road, terrain, assets, physics, resources);
+    } else {
+      void assets
+        .ensureModelLoaded('Chalet')
+        .then(() => {
+          if (resources.generation !== worldGen) return;
+          this.placeVeloraChalet(road, terrain, assets, physics, resources);
+        })
+        .catch(() => {});
+    }
+
     this.buildCheckpointArches(road, resources);
 
-    // Extra user models: Alpine_Villa (from models/home) & parked construction Road_Roller beside workzone cones
-    const worldGen = resources.generation;
-    void assets.ensureModelLoaded('Alpine_Villa').then(() => {
-      if (resources.generation !== worldGen) return;
-      this.placeAlpineVilla(road, terrain, assets, physics, resources);
-    }).catch(() => {});
+    if (getNetworkProfile() !== 'slow') {
+      void assets
+        .ensureModelLoaded('Alpine_Villa')
+        .then(() => {
+          if (resources.generation !== worldGen) return;
+          this.placeAlpineVilla(road, terrain, assets, physics, resources);
+        })
+        .catch(() => {});
 
-    void assets.ensureModelLoaded('Road_Roller_ARP35').then(() => {
-      if (resources.generation !== worldGen) return;
-      this.placeRoadsideConstructionProp(road, assets, resources);
-    }).catch(() => {});
+      void assets
+        .ensureModelLoaded('Road_Roller_ARP35')
+        .then(() => {
+          if (resources.generation !== worldGen) return;
+          this.placeRoadsideConstructionProp(road, assets, resources);
+        })
+        .catch(() => {});
+    }
   }
 
   private buildStartGantry(road: RoadGenerator, physics: PhysicsWorld, resources: ResourceManager): void {

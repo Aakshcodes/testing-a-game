@@ -67,6 +67,7 @@ export class Renderer {
     this.webgl.shadowMap.enabled = settings.shadows;
     const useComposer = settings.postprocessing && settings.quality !== 'battery';
     this.webgl.toneMapping = useComposer ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+    this.webgl.toneMappingExposure = useComposer ? 1.06 : 1.12;
   }
 
   /**
@@ -75,8 +76,8 @@ export class Renderer {
   stepAdaptiveResolution(frameMs: number, settings: GameSettings): boolean {
     if (settings.quality !== 'adaptive') return false;
     let next = this.adaptiveScale;
-    if (frameMs > 20.5) {
-      next = Math.max(0.68, next - 0.04);
+    if (frameMs > 22.0) {
+      next = Math.max(0.58, next - 0.05);
     } else if (frameMs < 14.5 && next < 1.0) {
       next = Math.min(1.0, next + 0.02);
     }

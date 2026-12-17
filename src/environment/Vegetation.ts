@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AnyModelName, AssetManager, CoreModelName } from '../core/AssetManager';
+import { AnyModelName, AssetManager, CoreModelName, getNetworkProfile } from '../core/AssetManager';
 import { ResourceManager } from '../optimization/ResourceManager';
 import { RoadGenerator } from './RoadGenerator';
 import { TerrainGenerator } from './TerrainGenerator';
@@ -56,7 +56,28 @@ export class Vegetation {
       };
     };
 
-    // 1. All 4 Velora tree species — 72% lining the mountain road corridor, 28% across distant slopes
+    const worldGen = resources.generation;
+    const streamOrPlace = (
+      modelName: AnyModelName,
+      matrices: THREE.Matrix4[],
+      castShadow: boolean,
+      windSway: boolean,
+    ) => {
+      if (matrices.length === 0) return;
+      if (assets.hasModel(modelName)) {
+        this.spawnInstanced(assets, modelName, matrices, resources, castShadow, windSway);
+        return;
+      }
+      void assets
+        .ensureModelLoaded(modelName)
+        .then(() => {
+          if (resources.generation !== worldGen) return;
+          this.spawnInstanced(assets, modelName, matrices, resources, castShadow, windSway);
+        })
+        .catch(() => {});
+    };
+
+    // 1. All 4 Velora tree species — Spruce renders immediately, other 3 stream in background
     const species: CoreModelName[] = ['Spruce', 'Fir', 'Young_Pine', 'Autumn_Maple'];
     const perSpecies = Math.max(30, Math.floor(treeCount / species.length));
 
@@ -79,10 +100,10 @@ export class Vegetation {
         dummy.updateMatrix();
         matrices.push(dummy.matrix.clone());
       }
-      this.spawnInstanced(assets, modelName, matrices, resources, true, false);
+      streamOrPlace(modelName, matrices, true, false);
     }
 
-    // 2. Dense roadside & embankment Boulders (Boulder_01, Boulder_02, Boulder_03)
+    // 2. Dense roadside & embankment Boulders (Boulder_01 immediate, 02/03 stream)
     const boulderModels: CoreModelName[] = ['Boulder_01', 'Boulder_02', 'Boulder_03'];
     const perBoulder = Math.max(35, Math.floor((treeCount * 0.55) / 3));
     for (const bName of boulderModels) {
@@ -102,7 +123,7 @@ export class Vegetation {
         dummy.updateMatrix();
         matrices.push(dummy.matrix.clone());
       }
-      this.spawnInstanced(assets, bName, matrices, resources, true, false);
+      streamOrPlace(bName, matrices, true, false);
     }
 
     // 3. Roadside Grass tufts hugging road verges & clearings
@@ -123,25 +144,26 @@ export class Vegetation {
       dummy.updateMatrix();
       grassMatrices.push(dummy.matrix.clone());
     }
-    this.spawnInstanced(assets, 'Grass', grassMatrices, resources, false, true);
+    streamOrPlace('Grass', grassMatrices, false, true);
 
-    // 4. Monumental Roadside Cliff Rocks (Alpine_Rocks.glb) & LowPoly_Forest groves
-    const worldGen = resources.generation;
-    void assets
-      .ensureModelLoaded('Alpine_Rocks')
-      .then(() => {
-        if (resources.generation !== worldGen) return;
-        this.placeCanyonRocks(terrain, road, assets, rand, resources);
-      })
-      .catch(() => {});
+    // 4. Monumental Roadside Cliff Rocks & LowPoly_Forest groves (skipped on slow 2G/Save-Data networks)
+    if (getNetworkProfile() !== 'slow') {
+      void assets
+        .ensureModelLoaded('Alpine_Rocks')
+        .then(() => {
+          if (resources.generation !== worldGen) return;
+          this.placeCanyonRocks(terrain, road, assets, rand, resources);
+        })
+        .catch(() => {});
 
-    void assets
-      .ensureModelLoaded('LowPoly_Forest')
-      .then(() => {
-        if (resources.generation !== worldGen) return;
-        this.placeLowPolyForestGroves(terrain, road, assets, rand, resources);
-      })
-      .catch(() => {});
+      void assets
+        .ensureModelLoaded('LowPoly_Forest')
+        .then(() => {
+          if (resources.generation !== worldGen) return;
+          this.placeLowPolyForestGroves(terrain, road, assets, rand, resources);
+        })
+        .catch(() => {});
+    }
   }
 
   private sampleFootprint(

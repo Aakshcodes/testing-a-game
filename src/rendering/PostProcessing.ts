@@ -62,9 +62,9 @@ export class PostProcessing {
       effects.push(
         new BloomEffect({
           mipmapBlur: true,
-          luminanceThreshold: 1.08,
-          luminanceSmoothing: 0.24,
-          intensity: 0.38,
+          luminanceThreshold: 1.02,
+          luminanceSmoothing: 0.28,
+          intensity: 0.42,
         }),
       );
     }
