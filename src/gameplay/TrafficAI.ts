@@ -39,16 +39,20 @@ export class TrafficAI {
     this.road = road;
     this.physics = physics;
 
-    const bodyGeo = resources.trackGeometry(new THREE.BoxGeometry(1.85, 0.72, 4.2));
-    const cabinGeo = resources.trackGeometry(new THREE.BoxGeometry(1.55, 0.52, 2.0));
-    const wheelGeo = resources.trackGeometry(new THREE.CylinderGeometry(0.34, 0.34, 0.24, 14));
+    const bodyGeo = resources.trackGeometry(new THREE.BoxGeometry(1.88, 0.54, 4.3));
+    const hoodGeo = resources.trackGeometry(new THREE.BoxGeometry(1.78, 0.16, 1.35));
+    const cabinGeo = resources.trackGeometry(new THREE.BoxGeometry(1.52, 0.50, 2.05));
+    const roofGeo = resources.trackGeometry(new THREE.BoxGeometry(1.44, 0.08, 1.45));
+    const bumperGeo = resources.trackGeometry(new THREE.BoxGeometry(1.92, 0.22, 0.18));
+    const grilleGeo = resources.trackGeometry(new THREE.BoxGeometry(0.95, 0.22, 0.08));
+    const wheelGeo = resources.trackGeometry(new THREE.CylinderGeometry(0.35, 0.35, 0.25, 16));
     wheelGeo.rotateZ(Math.PI / 2);
 
     const trimMat = resources.trackMaterial(
-      new THREE.MeshStandardMaterial({ color: 0x16191f, roughness: 0.7 }),
+      new THREE.MeshStandardMaterial({ color: 0x16191f, roughness: 0.65, metalness: 0.2 }),
     );
     const glassMat = resources.trackMaterial(
-      new THREE.MeshStandardMaterial({ color: 0x1a2634, roughness: 0.18, metalness: 0.7 }),
+      new THREE.MeshStandardMaterial({ color: 0x152230, roughness: 0.12, metalness: 0.85 }),
     );
     const headLightMat = resources.trackMaterial(
       new THREE.MeshBasicMaterial({ color: 0xfff3d4 }),
@@ -56,37 +60,54 @@ export class TrafficAI {
     const tailLightMat = resources.trackMaterial(
       new THREE.MeshBasicMaterial({ color: 0xff2828 }),
     );
-    const lampGeo = resources.trackGeometry(new THREE.BoxGeometry(0.34, 0.14, 0.08));
+    const lampGeo = resources.trackGeometry(new THREE.BoxGeometry(0.34, 0.13, 0.08));
 
     for (let i = 0; i < count; i++) {
       const car = new THREE.Group();
       const paint = resources.trackMaterial(
         new THREE.MeshStandardMaterial({
           color: TRAFFIC_COLORS[i % TRAFFIC_COLORS.length],
-          roughness: 0.28,
-          metalness: 0.5,
+          roughness: 0.24,
+          metalness: 0.62,
+          envMapIntensity: 1.25,
         }),
       );
 
       const chassis = new THREE.Mesh(bodyGeo, paint);
-      chassis.position.y = 0.56;
+      chassis.position.y = 0.52;
       chassis.castShadow = true;
       chassis.receiveShadow = true;
 
+      const hood = new THREE.Mesh(hoodGeo, paint);
+      hood.position.set(0, 0.82, 1.28);
+      hood.rotation.x = 0.08;
+      hood.castShadow = true;
+
       const cabin = new THREE.Mesh(cabinGeo, glassMat);
-      cabin.position.set(0, 1.12, -0.15);
+      cabin.position.set(0, 1.04, -0.2);
       cabin.castShadow = true;
 
-      const hlL = new THREE.Mesh(lampGeo, headLightMat);
-      hlL.position.set(-0.62, 0.58, 2.1);
-      const hlR = new THREE.Mesh(lampGeo, headLightMat);
-      hlR.position.set(0.62, 0.58, 2.1);
-      const tlL = new THREE.Mesh(lampGeo, tailLightMat);
-      tlL.position.set(-0.62, 0.62, -2.1);
-      const tlR = new THREE.Mesh(lampGeo, tailLightMat);
-      tlR.position.set(0.62, 0.62, -2.1);
+      const roof = new THREE.Mesh(roofGeo, paint);
+      roof.position.set(0, 1.31, -0.24);
+      roof.castShadow = true;
 
-      car.add(chassis, cabin, hlL, hlR, tlL, tlR);
+      const frontBumper = new THREE.Mesh(bumperGeo, trimMat);
+      frontBumper.position.set(0, 0.34, 2.15);
+      const rearBumper = new THREE.Mesh(bumperGeo, trimMat);
+      rearBumper.position.set(0, 0.36, -2.15);
+      const grille = new THREE.Mesh(grilleGeo, trimMat);
+      grille.position.set(0, 0.56, 2.16);
+
+      const hlL = new THREE.Mesh(lampGeo, headLightMat);
+      hlL.position.set(-0.66, 0.58, 2.16);
+      const hlR = new THREE.Mesh(lampGeo, headLightMat);
+      hlR.position.set(0.66, 0.58, 2.16);
+      const tlL = new THREE.Mesh(lampGeo, tailLightMat);
+      tlL.position.set(-0.64, 0.62, -2.16);
+      const tlR = new THREE.Mesh(lampGeo, tailLightMat);
+      tlR.position.set(0.64, 0.62, -2.16);
+
+      car.add(chassis, hood, cabin, roof, frontBumper, rearBumper, grille, hlL, hlR, tlL, tlR);
 
       const wheels: THREE.Mesh[] = [];
       const wheelOffsets: [number, number, number][] = [

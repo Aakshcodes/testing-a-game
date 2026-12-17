@@ -63,18 +63,19 @@ export class TerrainGenerator {
 
       if (height < -1.2) {
         tmpColor.copy(shoreColor);
-      } else if (height > (isSnow ? 18 : 60)) {
-        tmpColor.copy(rockColor).lerp(snowColor, smoothstep(isSnow ? 18 : 60, isSnow ? 36 : 80, height));
-      } else if (height > 34) {
-        tmpColor.copy(grassHigh).lerp(rockColor, smoothstep(34, 52, height));
+      } else if (height > (isSnow ? 18 : 56)) {
+        tmpColor.copy(rockColor).lerp(snowColor, smoothstep(isSnow ? 18 : 56, isSnow ? 36 : 76, height));
+      } else if (height > 32) {
+        tmpColor.copy(grassHigh).lerp(rockColor, smoothstep(32, 50, height));
       } else {
         const n = this.noise2D(x * 0.014, z * 0.014) * 0.5 + 0.5;
-        tmpColor.copy(grassLow).lerp(grassHigh, n);
+        const meadowShift = this.noise2D(x * 0.045 + 19, z * 0.045 - 13) * 0.5 + 0.5;
+        tmpColor.copy(grassLow).lerp(grassHigh, n * 0.72 + meadowShift * 0.28);
       }
 
-      if (roadDist < 10) {
-        const shoulderBlend = 1 - smoothstep(4.5, 10, roadDist);
-        tmpColor.lerp(dirtColor, shoulderBlend * 0.65);
+      if (roadDist < 12) {
+        const shoulderBlend = 1 - smoothstep(4.5, 12, roadDist);
+        tmpColor.lerp(dirtColor, shoulderBlend * 0.58);
       }
 
       colors[i * 3] = tmpColor.r;
@@ -130,17 +131,65 @@ export class TerrainGenerator {
           '#include <common>',
           `#include <common>
            varying vec3 vTerrainWorldPos;
-           varying vec3 vTerrainWorldNormal;`,
+           varying vec3 vTerrainWorldNormal;
+           float tHash21(vec2 p) {
+             p = fract(p * vec2(127.1, 311.7));
+             p += dot(p, p + 34.23);
+             return fract(p.x * p.y);
+           }
+           float tNoise(vec2 p) {
+             vec2 i = floor(p);
+             vec2 f = fract(p);
+             vec2 u = f * f * (3.0 - 2.0 * f);
+             return mix(
+               mix(tHash21(i), tHash21(i + vec2(1.0, 0.0)), u.x),
+               mix(tHash21(i + vec2(0.0, 1.0)), tHash21(i + vec2(1.0, 1.0)), u.x),
+               u.y
+             );
+           }
+           float tFbm(vec2 p) {
+             return tNoise(p) * 0.62 + tNoise(p * 2.13 + 7.4) * 0.28 + tNoise(p * 4.41 - 3.1) * 0.10;
+           }`,
         )
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
+           vec2 wXZ = vTerrainWorldPos.xz;
+           float macroBio = tFbm(wXZ * 0.035);
+           float microBio = tFbm(wXZ * 0.26);
+           float fineSoil = tNoise(wXZ * 1.45);
            float slope = 1.0 - clamp(abs(vTerrainWorldNormal.y), 0.0, 1.0);
-           float strata = sin(vTerrainWorldPos.y * 1.35 + sin(vTerrainWorldPos.x * 0.07 + vTerrainWorldPos.z * 0.07) * 1.4);
-           diffuseColor.rgb *= mix(1.0, 0.88 + strata * 0.12, smoothstep(0.22, 0.56, slope));
-           float snowElev = smoothstep(42.0, 64.0, vTerrainWorldPos.y);
-           float glint = step(0.96, fract(sin(dot(floor(vTerrainWorldPos.xz * 14.0), vec2(41.1, 91.7))) * 19384.2));
+
+           // Organic biome variation across grassy alpine meadows & hillsides
+           vec3 meadowWarm = vec3(0.095, 0.135, 0.045);
+           vec3 meadowRich = vec3(0.042, 0.095, 0.038);
+           float meadowMask = (1.0 - smoothstep(0.24, 0.50, slope)) * (1.0 - smoothstep(40.0, 62.0, vTerrainWorldPos.y));
+           diffuseColor.rgb = mix(diffuseColor.rgb, mix(meadowRich, meadowWarm, macroBio), meadowMask * 0.34);
+           diffuseColor.rgb *= 0.86 + microBio * 0.26 + (fineSoil - 0.5) * 0.08;
+
+           // Sedimentary rock strata & crevice shading on steep cliffs
+           float rockMask = smoothstep(0.22, 0.56, slope);
+           float strata = sin(vTerrainWorldPos.y * 1.4 + tNoise(wXZ * 0.09) * 3.2);
+           float cliffCracks = tFbm(vec2(wXZ.x * 0.14 + vTerrainWorldPos.y * 0.22, wXZ.y * 0.14));
+           vec3 cliffTint = vec3(0.16, 0.17, 0.19) * (0.78 + strata * 0.16 + cliffCracks * 0.26);
+           diffuseColor.rgb = mix(diffuseColor.rgb, cliffTint, rockMask * 0.62);
+
+           // Damp shoreline pebbles near canyon lake
+           float shoreBand = (1.0 - smoothstep(-1.8, 0.85, vTerrainWorldPos.y));
+           vec3 wetShore = vec3(0.11, 0.10, 0.085) * (0.8 + fineSoil * 0.35);
+           diffuseColor.rgb = mix(diffuseColor.rgb, wetShore, shoreBand * 0.55);
+
+           // Crisp alpine snow sparkle on high ridges
+           float snowElev = smoothstep(40.0, 62.0, vTerrainWorldPos.y) * (1.0 - smoothstep(0.32, 0.58, slope));
+           float glint = step(0.95, fract(sin(dot(floor(wXZ * 16.0), vec2(41.1, 91.7))) * 19384.2));
+           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.76, 0.80, 0.86), snowElev * 0.55);
            diffuseColor.rgb += vec3(0.08, 0.09, 0.11) * glint * snowElev;`,
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+           float shoreWetR = 1.0 - smoothstep(-1.8, 0.2, vTerrainWorldPos.y);
+           roughnessFactor = mix(roughnessFactor, 0.38, shoreWetR * 0.65);`,
         );
     };
 
@@ -174,8 +223,8 @@ export class TerrainGenerator {
     const roadDist = Math.sqrt(distanceSq);
 
     const halfRoad = this.road.roadWidth * 0.5;
-    const blendInner = halfRoad + 1.5;
-    const blendOuter = halfRoad + 16.5;
+    const blendInner = halfRoad + 1.8;
+    const blendOuter = halfRoad + 22.0;
 
     if (roadDist <= blendInner) {
       return { height: sample.position.y - 0.16, roadDist };

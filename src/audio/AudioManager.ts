@@ -219,7 +219,10 @@ export class AudioManager {
       this.skidGain.gain.setTargetAtTime(0, t, 0.06);
       this.windGain.gain.setTargetAtTime(0.02, t, 0.1);
       this.roadGain.gain.setTargetAtTime(0, t, 0.08);
-      this.rainGain.gain.setTargetAtTime(weather === 'rain' ? 0.07 : 0, t, 0.2);
+      const idleRain = weather === 'storm' ? 0.1 : weather === 'rain' ? 0.07 : 0;
+      const idleWind = weather === 'storm' ? 0.05 : weather === 'snow' ? 0.025 : 0.015;
+      this.windGain.gain.setTargetAtTime(idleWind, t, 0.2);
+      this.rainGain.gain.setTargetAtTime(idleRain, t, 0.2);
       return;
     }
 
@@ -255,19 +258,46 @@ export class AudioManager {
         ? Math.max(0, telemetry.slipRatio - 0.22) * 0.38
         : 0;
     this.skidGain.gain.setTargetAtTime(Math.min(0.24, skidLevel), t, 0.04);
-    this.skidFilter.frequency.setTargetAtTime(weather === 'rain' ? 780 : 1220, t, 0.05);
+    const skidFreq =
+      weather === 'rain' || weather === 'storm' ? 780 : weather === 'snow' ? 620 : 1220;
+    this.skidFilter.frequency.setTargetAtTime(skidFreq, t, 0.05);
 
     // Wind & Road noise
     const speedNorm = Math.min(1, telemetry.speedKmh / 220);
-    this.windGain.gain.setTargetAtTime(0.015 + speedNorm * speedNorm * 0.16, t, 0.08);
+    const weatherWindBias = weather === 'storm' ? 0.045 : weather === 'snow' ? 0.02 : 0;
+    this.windGain.gain.setTargetAtTime(0.015 + weatherWindBias + speedNorm * speedNorm * 0.16, t, 0.08);
     this.roadGain.gain.setTargetAtTime(
       telemetry.wheelsInContact > 0 ? speedNorm * 0.14 : 0,
       t,
       0.06,
     );
 
-    // Rain ambience
-    this.rainGain.gain.setTargetAtTime(weather === 'rain' ? 0.11 : 0, t, 0.2);
+    // Rain / storm ambience
+    const rainLevel = weather === 'storm' ? 0.16 : weather === 'rain' ? 0.11 : 0;
+    this.rainGain.gain.setTargetAtTime(rainLevel, t, 0.2);
+  }
+
+  triggerThunder(): void {
+    if (!this.initialized || !this.ctx || !this.noiseBuffer || this.muted) return;
+    if (this.ctx.state !== 'running') return;
+
+    const t = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(160, t);
+    filter.frequency.exponentialRampToValueAtTime(42, t + 1.45);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.01, t);
+    g.gain.linearRampToValueAtTime(0.42, t + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 1.65);
+
+    src.connect(filter).connect(g).connect(this.ambienceGain);
+    src.start(t);
+    src.stop(t + 1.7);
   }
 
   triggerCollision(impactSpeed: number): void {

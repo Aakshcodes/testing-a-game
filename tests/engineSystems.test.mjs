@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 import * as THREE from 'three';
 import { ROAD_STYLES, ROUTE_PRESETS } from '../src/config/routes.ts';
-import { DEFAULT_SETTINGS, QUALITY_CONFIG, TIME_ZONE_OPTIONS } from '../src/config/settings.ts';
+import { DEFAULT_SETTINGS, QUALITY_CONFIG, TIME_ZONE_OPTIONS, WEATHER_OPTIONS } from '../src/config/settings.ts';
 import { VEHICLE_ROSTER } from '../src/config/vehicles.ts';
 import { EnginePhysics } from '../src/vehicle/EnginePhysics.ts';
 import { Transmission } from '../src/vehicle/Transmission.ts';
@@ -45,9 +45,16 @@ test('Vehicle, route, road style, and quality registries are valid and unique', 
   assert.ok(QUALITY_CONFIG.high.terrainSegments >= QUALITY_CONFIG.adaptive.terrainSegments);
   assert.ok(QUALITY_CONFIG.adaptive.terrainSegments >= QUALITY_CONFIG.battery.terrainSegments);
   assert.ok(QUALITY_CONFIG.high.textureSize >= QUALITY_CONFIG.battery.textureSize);
+  assert.ok(QUALITY_CONFIG.battery.textureSize >= 512, 'Low-end texture floor must remain >= 512px');
+  assert.ok(QUALITY_CONFIG.battery.shadowMapSize >= 1024, 'Low-end shadow floor must remain >= 1024px');
+  assert.ok(QUALITY_CONFIG.high.shadowRange >= QUALITY_CONFIG.adaptive.shadowRange);
+  assert.ok(QUALITY_CONFIG.adaptive.shadowRange >= QUALITY_CONFIG.battery.shadowRange);
+  assert.ok(QUALITY_CONFIG.battery.shadowRange > 0);
   assert.equal(DEFAULT_SETTINGS.quality, 'high');
   assert.equal(TIME_ZONE_OPTIONS.length, 6);
   assert.equal(new Set(TIME_ZONE_OPTIONS.map((t) => t.id)).size, 6);
+  assert.equal(WEATHER_OPTIONS.length, 6);
+  assert.equal(new Set(WEATHER_OPTIONS.map((w) => w.id)).size, 6);
 });
 
 test('EnginePhysics torque curve & RPM response behave within physical limits', () => {
@@ -108,4 +115,21 @@ test('Mercedes_C63_DTM.glb is compressed and preserves wheel, rotor, caliper, an
   assert.ok(nodeNames.some((n) => /LOD_A_ROTOR/i.test(n)), 'Must preserve brake rotor nodes');
   assert.ok(nodeNames.some((n) => /BRAKE_CALIPER/i.test(n)), 'Must preserve brake caliper nodes');
   assert.ok(nodeNames.some((n) => /STEERING_WHEEL/i.test(n)), 'Must preserve cockpit steering wheel');
+});
+
+test('Compressed city and house GLB packs preserve multi-building meshes under tight size budgets', () => {
+  const packs = [
+    { file: 'Desert_Houses.glb', maxBytes: 500 * 1024, minMeshes: 12 },
+    { file: 'Old_Concrete_Buildings.glb', maxBytes: 1.5 * 1024 * 1024, minMeshes: 9 },
+    { file: 'City_Building_Pack.glb', maxBytes: 1.8 * 1024 * 1024, minMeshes: 20 },
+  ];
+
+  for (const p of packs) {
+    const glbPath = new URL(`../public/Models/${p.file}`, import.meta.url);
+    const buf = fs.readFileSync(glbPath);
+    assert.ok(buf.length > 0 && buf.length < p.maxBytes, `${p.file} size ${buf.length} exceeds ${p.maxBytes}`);
+    const jsonLen = buf.readUInt32LE(12);
+    const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8'));
+    assert.ok((gltf.meshes?.length ?? 0) >= p.minMeshes, `${p.file} meshes (${gltf.meshes?.length}) < ${p.minMeshes}`);
+  }
 });

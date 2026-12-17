@@ -113,6 +113,29 @@ test('Velora 2 km closed alpine circuit & Altavia 1.5 km climb spline geometry',
     1350,
   );
 
+  verifySplineRoad(
+    [
+      new THREE.Vector3(0, 4.0, 55),
+      new THREE.Vector3(0, 4.0, -70),
+      new THREE.Vector3(34, 5.2, -175),
+      new THREE.Vector3(145, 9.0, -260),
+      new THREE.Vector3(285, 11.0, -220),
+      new THREE.Vector3(335, 11.0, -80),
+      new THREE.Vector3(335, 11.5, 75),
+      new THREE.Vector3(285, 14.0, 215),
+      new THREE.Vector3(145, 18.0, 275),
+      new THREE.Vector3(10, 15.5, 235),
+      new THREE.Vector3(-135, 21.0, 265),
+      new THREE.Vector3(-245, 19.0, 155),
+      new THREE.Vector3(-255, 12.0, -10),
+      new THREE.Vector3(-170, 7.5, -120),
+      new THREE.Vector3(-75, 5.0, -68),
+      new THREE.Vector3(-18, 4.2, 65),
+    ],
+    true,
+    2100,
+  );
+
   const noise2D = createNoise2D(() => 0.42);
   assert.ok(Number.isFinite(noise2D(0.15, -0.3) * 15));
 });

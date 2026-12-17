@@ -21,11 +21,31 @@ function createHash(seed: number): (x: number, y: number) => number {
   };
 }
 
+function createTileNoise(seed: number): (x: number, y: number, period: number) => number {
+  const hash = createHash(seed);
+  return (x: number, y: number, period: number) => {
+    const ix = Math.floor(x);
+    const iy = Math.floor(y);
+    const fx = x - ix;
+    const fy = y - iy;
+    const ux = fx * fx * (3 - 2 * fx);
+    const uy = fy * fy * (3 - 2 * fy);
+    const x0 = ((ix % period) + period) % period;
+    const y0 = ((iy % period) + period) % period;
+    const x1 = (x0 + 1) % period;
+    const y1 = (y0 + 1) % period;
+    const a = hash(x0, y0);
+    const b = hash(x1, y0);
+    const c = hash(x0, y1);
+    const d = hash(x1, y1);
+    return (a + (b - a) * ux) + ((c - a) + (a - b - c + d) * ux) * uy;
+  };
+}
+
 function buildNormalFromHeight(
   heightData: Float32Array,
   size: number,
   strength: number,
-  resources: ResourceManager,
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -61,29 +81,20 @@ function buildNormalFromHeight(
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  return resources.trackTexture(tex);
+  return tex;
 }
 
 export class ProceduralTextures {
+  private static roadCache = new Map<string, RoadTextureSet>();
+  private static terrainCache = new Map<string, TerrainDetailSet>();
+
   private static createRoadAuxiliaryMaps(
-    resources: ResourceManager,
     maxAnisotropy: number,
     size: number,
     rand: (x: number, y: number) => number,
-    heightField?: Float32Array,
+    heightField: Float32Array,
+    normalStrength = 3.1,
   ): { normalMap: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture; shoulderMap: THREE.CanvasTexture } {
-    const hf = heightField ?? (() => {
-      const data = new Float32Array(size * size);
-      for (let y = 0; y < size; y++) {
-        for (let x = 0; x < size; x++) {
-          const fine = rand(x, y);
-          const med = rand(Math.floor(x * 0.45), Math.floor(y * 0.45));
-          data[y * size + x] = fine * 0.6 + med * 0.4;
-        }
-      }
-      return data;
-    })();
-
     const roughCanvas = document.createElement('canvas');
     roughCanvas.width = size;
     roughCanvas.height = size;
@@ -93,11 +104,11 @@ export class ProceduralTextures {
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
         const u = x / size;
-        const grain = hf[y * size + x];
+        const grain = heightField[y * size + x];
         const trackA = Math.exp(-Math.pow((u - 0.27) * 10, 2));
         const trackB = Math.exp(-Math.pow((u - 0.73) * 10, 2));
         const wear = Math.max(trackA, trackB);
-        const val = Math.max(0, Math.min(255, Math.round((0.9 - wear * 0.3 + (grain - 0.5) * 0.16) * 255)));
+        const val = Math.max(0, Math.min(255, Math.round((0.91 - wear * 0.34 + (grain - 0.5) * 0.2) * 255)));
         const idx = (y * size + x) * 4;
         rd[idx] = val;
         rd[idx + 1] = val;
@@ -106,15 +117,16 @@ export class ProceduralTextures {
       }
     }
     rCtx.putImageData(rImg, 0, 0);
-    const roughnessMap = resources.trackTexture(new THREE.CanvasTexture(roughCanvas));
+    const roughnessMap = new THREE.CanvasTexture(roughCanvas);
     roughnessMap.wrapS = THREE.RepeatWrapping;
     roughnessMap.wrapT = THREE.RepeatWrapping;
     roughnessMap.anisotropy = maxAnisotropy;
 
-    const normalMap = buildNormalFromHeight(hf, size, 2.8, resources);
+    const normalMap = buildNormalFromHeight(heightField, size, normalStrength);
     normalMap.anisotropy = maxAnisotropy;
 
     const shSize = Math.max(256, Math.floor(size * 0.5));
+    const shNoise = createTileNoise(91);
     const shCanvas = document.createElement('canvas');
     shCanvas.width = shSize;
     shCanvas.height = shSize;
@@ -123,19 +135,22 @@ export class ProceduralTextures {
     const sd = sImg.data;
     for (let y = 0; y < shSize; y++) {
       for (let x = 0; x < shSize; x++) {
-        const fine = rand(x * 1.3, y * 1.3);
-        const clump = rand(Math.floor(x / 3), Math.floor(y / 3));
-        const stone = fine > 0.92 ? 0.22 : 0;
-        const g = fine * 0.62 + clump * 0.38 + stone;
+        const u = x / shSize;
+        const v = y / shSize;
+        const n1 = shNoise(u * 12, v * 12, 12);
+        const n2 = shNoise(u * 36, v * 36, 36);
+        const fine = rand(x, y);
+        const stone = fine > 0.91 ? 0.24 : 0;
+        const g = n1 * 0.36 + n2 * 0.32 + fine * 0.32 + stone;
         const idx = (y * shSize + x) * 4;
-        sd[idx] = Math.min(255, Math.round(70 + g * 38));
-        sd[idx + 1] = Math.min(255, Math.round(66 + g * 34));
-        sd[idx + 2] = Math.min(255, Math.round(58 + g * 28));
+        sd[idx] = Math.min(255, Math.round(64 + g * 46));
+        sd[idx + 1] = Math.min(255, Math.round(60 + g * 40));
+        sd[idx + 2] = Math.min(255, Math.round(52 + g * 34));
         sd[idx + 3] = 255;
       }
     }
     sCtx.putImageData(sImg, 0, 0);
-    const shoulderMap = resources.trackTexture(new THREE.CanvasTexture(shCanvas));
+    const shoulderMap = new THREE.CanvasTexture(shCanvas);
     shoulderMap.wrapS = THREE.RepeatWrapping;
     shoulderMap.wrapT = THREE.RepeatWrapping;
     shoulderMap.colorSpace = THREE.SRGBColorSpace;
@@ -145,75 +160,73 @@ export class ProceduralTextures {
   }
 
   static createRoadTextures(
-    resources: ResourceManager,
+    _resources: ResourceManager,
     maxAnisotropy: number,
     size = 768,
   ): RoadTextureSet {
+    const key = `tarmac:${size}:${maxAnisotropy}`;
+    const cached = this.roadCache.get(key);
+    if (cached) return cached;
+
     const rand = createHash(42);
+    const noise = createTileNoise(42);
     const heightField = new Float32Array(size * size);
     const scale = size / 512;
 
-    // 1. High-resolution Albedo Color Map (multi-scale mineral aggregate + tyre wear + tar seams + weathered paint)
     const colorCanvas = document.createElement('canvas');
     colorCanvas.width = size;
     colorCanvas.height = size;
     const cCtx = colorCanvas.getContext('2d')!;
-
-    cCtx.fillStyle = '#26292e';
-    cCtx.fillRect(0, 0, size, size);
-
-    const img = cCtx.getImageData(0, 0, size, size);
+    const img = cCtx.createImageData(size, size);
     const px = img.data;
+
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
         const u = x / size;
         const v = y / size;
         const fine = rand(x, y);
-        const med = rand(Math.floor(x * 0.45), Math.floor(y * 0.45));
-        const coarse = rand(Math.floor(x * 0.16), Math.floor(y * 0.16));
-        const pebble = fine > 0.94 ? 0.16 : 0;
-        const grain = fine * 0.48 + med * 0.34 + coarse * 0.18 + pebble;
+        const med = noise(u * 48, v * 48, 48);
+        const patch = noise(u * 10, v * 10, 10);
+        const pebble = fine > 0.93 ? 0.18 : 0;
+        const grain = fine * 0.42 + med * 0.36 + patch * 0.22 + pebble;
         heightField[y * size + x] = grain;
 
-        // Subtle longitudinal tyre-polish grooves + center crown wear
         const trackA = Math.exp(-Math.pow((u - 0.27) * 10, 2));
         const trackB = Math.exp(-Math.pow((u - 0.73) * 10, 2));
         const wear = Math.max(trackA, trackB);
-
-        // Subtle longitudinal hairline tar patch variation
+        const crackNoise = Math.abs(noise(u * 14, v * 28, 28) - 0.5);
+        const hairline = crackNoise < 0.012 ? 0.25 : 0;
         const seamMask = Math.exp(-Math.pow((u - 0.5) * 44, 2)) * (0.4 + 0.6 * Math.sin(v * Math.PI * 6));
 
-        const base = 36 + (grain - 0.5) * 28 - wear * 9 - seamMask * 5;
-        const warmTint = coarse * 3;
+        const base = 36 + (grain - 0.5) * 30 - wear * 10 - seamMask * 5 - hairline * 14;
+        const warmTint = patch * 4;
         const idx = (y * size + x) * 4;
-        px[idx] = Math.max(12, Math.min(255, base + warmTint));
-        px[idx + 1] = Math.max(12, Math.min(255, base + 1 + warmTint * 0.6));
-        px[idx + 2] = Math.max(14, Math.min(255, base + 4));
+        px[idx] = Math.max(10, Math.min(255, base + warmTint));
+        px[idx + 1] = Math.max(10, Math.min(255, base + 1 + warmTint * 0.6));
+        px[idx + 2] = Math.max(12, Math.min(255, base + 4));
         px[idx + 3] = 255;
       }
     }
     cCtx.putImageData(img, 0, 0);
 
-    // Subtle weathered edge lines (off-white)
     const edgeOffset = Math.round(14 * scale);
     const edgeWidth = Math.round(10 * scale);
     const step = Math.max(4, Math.round(8 * scale));
     for (let y = 0; y < size; y += step) {
-      const fade = 0.72 + rand(1, y) * 0.26;
+      const fade = 0.74 + rand(1, y) * 0.24;
       cCtx.fillStyle = `rgba(232, 234, 230, ${fade.toFixed(2)})`;
       cCtx.fillRect(edgeOffset, y, edgeWidth, step);
       cCtx.fillRect(size - edgeOffset - edgeWidth, y, edgeWidth, step);
     }
 
-    // Center dashed golden-yellow alpine pass divider with aggregate wear stipple
     const dashStep = Math.round(128 * scale);
     const dashLen = Math.round(74 * scale);
     const dashW = Math.round(10 * scale);
     for (let y = Math.round(24 * scale); y < size; y += dashStep) {
-      cCtx.fillStyle = 'rgba(242, 184, 36, 0.92)';
+      cCtx.fillStyle = 'rgba(242, 184, 36, 0.94)';
       cCtx.fillRect(size * 0.5 - dashW * 0.5, y, dashW, dashLen);
-      cCtx.fillStyle = 'rgba(36, 39, 44, 0.3)';
-      const stipples = Math.round(24 * scale);
+      cCtx.fillStyle = 'rgba(34, 37, 42, 0.28)';
+      const stipples = Math.round(22 * scale);
       for (let s = 0; s < stipples; s++) {
         cCtx.fillRect(
           size * 0.5 - dashW * 0.5 + rand(s, y) * (dashW - 1),
@@ -224,22 +237,29 @@ export class ProceduralTextures {
       }
     }
 
-    const colorMap = resources.trackTexture(new THREE.CanvasTexture(colorCanvas));
+    const colorMap = new THREE.CanvasTexture(colorCanvas);
     colorMap.wrapS = THREE.RepeatWrapping;
     colorMap.wrapT = THREE.RepeatWrapping;
     colorMap.colorSpace = THREE.SRGBColorSpace;
     colorMap.anisotropy = maxAnisotropy;
 
-    const aux = ProceduralTextures.createRoadAuxiliaryMaps(resources, maxAnisotropy, size, rand, heightField);
-    return { colorMap, ...aux };
+    const aux = ProceduralTextures.createRoadAuxiliaryMaps(maxAnisotropy, size, rand, heightField, 3.2);
+    const set: RoadTextureSet = { colorMap, ...aux };
+    this.roadCache.set(key, set);
+    return set;
   }
 
   static createTerrainDetailTextures(
-    resources: ResourceManager,
+    _resources: ResourceManager,
     maxAnisotropy: number,
     size = 512,
   ): TerrainDetailSet {
+    const key = `terrain:${size}:${maxAnisotropy}`;
+    const cached = this.terrainCache.get(key);
+    if (cached) return cached;
+
     const rand = createHash(108);
+    const noise = createTileNoise(108);
     const heightField = new Float32Array(size * size);
 
     const cCanvas = document.createElement('canvas');
@@ -258,18 +278,21 @@ export class ProceduralTextures {
 
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
-        const fine = rand(x, y);
-        const tuft = rand(Math.floor(x * 0.25), Math.floor(y * 0.25));
-        const patch = rand(Math.floor(x * 0.08), Math.floor(y * 0.08));
-        const h = fine * 0.45 + tuft * 0.35 + patch * 0.20;
+        const u = x / size;
+        const v = y / size;
+        const macro = noise(u * 8, v * 8, 8);
+        const tuft = noise(u * 26, v * 26, 26);
+        const micro = noise(u * 64, v * 64, 64);
+        const grit = rand(x, y);
+        const h = macro * 0.28 + tuft * 0.34 + micro * 0.22 + grit * 0.16;
         heightField[y * size + x] = h;
 
-        const shade = Math.max(0, Math.min(255, Math.round(212 + (h - 0.5) * 76)));
-        const rough = Math.max(0, Math.min(255, Math.round((0.88 + (0.5 - h) * 0.18) * 255)));
+        const shade = Math.max(0, Math.min(255, Math.round(208 + (h - 0.5) * 92)));
+        const rough = Math.max(0, Math.min(255, Math.round((0.86 + (0.5 - h) * 0.2) * 255)));
         const idx = (y * size + x) * 4;
         cd[idx] = shade;
-        cd[idx + 1] = Math.min(255, shade + 2);
-        cd[idx + 2] = Math.max(0, shade - 3);
+        cd[idx + 1] = Math.min(255, shade + 3);
+        cd[idx + 2] = Math.max(0, shade - 4);
         cd[idx + 3] = 255;
 
         rd[idx] = rough;
@@ -281,52 +304,73 @@ export class ProceduralTextures {
     cCtx.putImageData(cImg, 0, 0);
     rCtx.putImageData(rImg, 0, 0);
 
-    const repeatCount = 110;
-    const map = resources.trackTexture(new THREE.CanvasTexture(cCanvas));
+    const repeatCount = 128;
+    const map = new THREE.CanvasTexture(cCanvas);
     map.wrapS = THREE.RepeatWrapping;
     map.wrapT = THREE.RepeatWrapping;
     map.repeat.set(repeatCount, repeatCount);
     map.colorSpace = THREE.SRGBColorSpace;
     map.anisotropy = maxAnisotropy;
 
-    const roughnessMap = resources.trackTexture(new THREE.CanvasTexture(rCanvas));
+    const roughnessMap = new THREE.CanvasTexture(rCanvas);
     roughnessMap.wrapS = THREE.RepeatWrapping;
     roughnessMap.wrapT = THREE.RepeatWrapping;
     roughnessMap.repeat.set(repeatCount, repeatCount);
     roughnessMap.anisotropy = maxAnisotropy;
 
-    const normalMap = buildNormalFromHeight(heightField, size, 2.2, resources);
+    const normalMap = buildNormalFromHeight(heightField, size, 2.75);
     normalMap.repeat.set(repeatCount, repeatCount);
     normalMap.anisotropy = maxAnisotropy;
 
-    return { map, normalMap, roughnessMap };
+    const set: TerrainDetailSet = { map, normalMap, roughnessMap };
+    this.terrainCache.set(key, set);
+    return set;
   }
 
   static createAvenueTextures(
-    resources: ResourceManager,
+    _resources: ResourceManager,
     maxAnisotropy: number,
     size = 768,
   ): RoadTextureSet {
+    const key = `avenue:${size}:${maxAnisotropy}`;
+    const cached = this.roadCache.get(key);
+    if (cached) return cached;
+
     const rand = createHash(77);
-    const aux = ProceduralTextures.createRoadAuxiliaryMaps(resources, maxAnisotropy, size, rand);
+    const noise = createTileNoise(77);
+    const heightField = new Float32Array(size * size);
     const scale = size / 512;
 
     const canvas = document.createElement('canvas');
     canvas.width = size;
     canvas.height = size;
     const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = '#1f2228';
-    ctx.fillRect(0, 0, size, size);
+    const img = ctx.createImageData(size, size);
+    const px = img.data;
 
-    const dots = Math.round(18000 * scale * scale);
-    const dotSize = Math.max(1, Math.round(2 * scale));
-    for (let i = 0; i < dots; i++) {
-      const v = 25 + Math.floor(rand(i, i * 0.3) * 20);
-      ctx.fillStyle = `rgb(${v},${v + 1},${v + 3})`;
-      ctx.fillRect(rand(i, 1) * size, rand(i, 2) * size, dotSize, dotSize);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        const v = y / size;
+        const n1 = noise(u * 40, v * 40, 40);
+        const n2 = noise(u * 12, v * 12, 12);
+        const fine = rand(x, y);
+        const grain = n1 * 0.35 + n2 * 0.25 + fine * 0.4;
+        heightField[y * size + x] = grain;
+
+        const trackA = Math.exp(-Math.pow((u - 0.27) * 10, 2));
+        const trackB = Math.exp(-Math.pow((u - 0.73) * 10, 2));
+        const wear = Math.max(trackA, trackB);
+        const base = 31 + (grain - 0.5) * 24 - wear * 8;
+        const idx = (y * size + x) * 4;
+        px[idx] = Math.max(12, Math.min(255, base));
+        px[idx + 1] = Math.max(12, Math.min(255, base + 2));
+        px[idx + 2] = Math.max(14, Math.min(255, base + 5));
+        px[idx + 3] = 255;
+      }
     }
+    ctx.putImageData(img, 0, 0);
 
-    // Crisp urban boulevard edge lines + double solid center divider
     const edgeOff = Math.round(14 * scale);
     const edgeW = Math.round(8 * scale);
     ctx.fillStyle = '#e8ecf2';
@@ -337,25 +381,27 @@ export class ProceduralTextures {
     ctx.fillRect(size * 0.5 - Math.round(10 * scale), 0, cW, size);
     ctx.fillRect(size * 0.5 + Math.round(4 * scale), 0, cW, size);
 
-    const colorMap = resources.trackTexture(new THREE.CanvasTexture(canvas));
+    const colorMap = new THREE.CanvasTexture(canvas);
     colorMap.wrapS = THREE.RepeatWrapping;
     colorMap.wrapT = THREE.RepeatWrapping;
     colorMap.colorSpace = THREE.SRGBColorSpace;
     colorMap.anisotropy = maxAnisotropy;
 
-    return {
-      colorMap,
-      normalMap: aux.normalMap,
-      roughnessMap: aux.roughnessMap,
-      shoulderMap: aux.shoulderMap,
-    };
+    const aux = ProceduralTextures.createRoadAuxiliaryMaps(maxAnisotropy, size, rand, heightField, 2.7);
+    const set: RoadTextureSet = { colorMap, ...aux };
+    this.roadCache.set(key, set);
+    return set;
   }
 
   static createCobbleTextures(
-    resources: ResourceManager,
+    _resources: ResourceManager,
     maxAnisotropy: number,
     size = 768,
   ): RoadTextureSet {
+    const key = `cobble:${size}:${maxAnisotropy}`;
+    const cached = this.roadCache.get(key);
+    if (cached) return cached;
+
     const rand = createHash(202);
     const heightField = new Float32Array(size * size);
     const scale = size / 512;
@@ -364,7 +410,7 @@ export class ProceduralTextures {
     canvas.width = size;
     canvas.height = size;
     const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = '#3f382f';
+    ctx.fillStyle = '#3c352c';
     ctx.fillRect(0, 0, size, size);
 
     const cols = 12;
@@ -383,8 +429,7 @@ export class ProceduralTextures {
         ctx.fillStyle = `rgb(${tone + warm},${tone + 2},${tone - 6})`;
         ctx.fillRect(bx + gap, by + gap, cw - gap * 2, rh - gap * 2);
 
-        // Subtle stone top bevel highlight
-        ctx.fillStyle = 'rgba(255, 245, 230, 0.08)';
+        ctx.fillStyle = 'rgba(255, 245, 230, 0.09)';
         ctx.fillRect(bx + gap, by + gap, cw - gap * 2, Math.max(2, 3 * scale));
 
         const x0 = Math.max(0, Math.floor(bx + gap));
@@ -396,28 +441,22 @@ export class ProceduralTextures {
           for (let px = x0; px <= x1; px++) {
             const edgeDist = Math.min(px - x0, x1 - px, py - y0, y1 - py);
             const bevel = Math.min(1, edgeDist / Math.max(2, 4 * scale));
-            heightField[py * size + px] = hVal * (0.55 + 0.45 * bevel) + rand(px, py) * 0.06;
+            heightField[py * size + px] = hVal * (0.55 + 0.45 * bevel) + rand(px, py) * 0.08;
           }
         }
       }
     }
 
-    const colorMap = resources.trackTexture(new THREE.CanvasTexture(canvas));
+    const colorMap = new THREE.CanvasTexture(canvas);
     colorMap.wrapS = THREE.RepeatWrapping;
     colorMap.wrapT = THREE.RepeatWrapping;
     colorMap.colorSpace = THREE.SRGBColorSpace;
     colorMap.anisotropy = maxAnisotropy;
 
-    const normalMap = buildNormalFromHeight(heightField, size, 3.2, resources);
-    normalMap.anisotropy = maxAnisotropy;
-    const aux = ProceduralTextures.createRoadAuxiliaryMaps(resources, maxAnisotropy, size, rand, heightField);
-
-    return {
-      colorMap,
-      normalMap,
-      roughnessMap: aux.roughnessMap,
-      shoulderMap: aux.shoulderMap,
-    };
+    const aux = ProceduralTextures.createRoadAuxiliaryMaps(maxAnisotropy, size, rand, heightField, 3.5);
+    const set: RoadTextureSet = { colorMap, ...aux };
+    this.roadCache.set(key, set);
+    return set;
   }
 
   static createContactShadowTexture(resources: ResourceManager): THREE.CanvasTexture {

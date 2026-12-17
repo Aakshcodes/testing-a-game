@@ -1,7 +1,7 @@
 export type QualityPreset = 'high' | 'adaptive' | 'battery';
 export type CameraModeId = 'chase' | 'wide' | 'hood' | 'offset';
 export type GameModeId = 'timetrial' | 'free';
-export type WeatherModeId = 'clear' | 'overcast' | 'rain';
+export type WeatherModeId = 'clear' | 'overcast' | 'mist' | 'rain' | 'snow' | 'storm';
 export type TimeOfDayId = 'golden' | 'dawn' | 'day' | 'sunset' | 'twilight' | 'night';
 export type RoadStyleId = 'tarmac' | 'avenue' | 'snow' | 'cobble';
 export type Vec3Tuple = [number, number, number];
@@ -86,6 +86,7 @@ export interface QualityTierConfig {
   dprCap: number;
   maxPixels: number;
   shadowMapSize: number;
+  shadowRange: number;
   drawDistance: number;
   treeCount: number;
   grassCount: number;

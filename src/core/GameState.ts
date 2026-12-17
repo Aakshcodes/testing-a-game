@@ -43,7 +43,13 @@ export class GameState {
       if (!raw) return defaults;
       const parsed = JSON.parse(raw) as Partial<GameSettings>;
       const validQuality = parsed.quality === 'high' || parsed.quality === 'adaptive' || parsed.quality === 'battery';
-      const validWeather = parsed.weather === 'clear' || parsed.weather === 'overcast' || parsed.weather === 'rain';
+      const validWeather =
+        parsed.weather === 'clear' ||
+        parsed.weather === 'overcast' ||
+        parsed.weather === 'mist' ||
+        parsed.weather === 'rain' ||
+        parsed.weather === 'snow' ||
+        parsed.weather === 'storm';
       const validTod =
         parsed.timeOfDay === 'golden' ||
         parsed.timeOfDay === 'dawn' ||

@@ -5,7 +5,7 @@ import { SkyState } from './Sky';
 export class Lighting {
   readonly sunLight: THREE.DirectionalLight;
   readonly hemiLight: THREE.HemisphereLight;
-  private readonly shadowRange = 95;
+  private shadowRange = 95;
 
   constructor(scene: THREE.Scene, settings: GameSettings) {
     this.sunLight = new THREE.DirectionalLight(0xfff4de, 2.6);
@@ -30,6 +30,15 @@ export class Lighting {
   applySettings(settings: GameSettings): void {
     const q = QUALITY_CONFIG[settings.quality];
     this.sunLight.castShadow = settings.shadows;
+    if (this.shadowRange !== q.shadowRange) {
+      this.shadowRange = q.shadowRange;
+      const cam = this.sunLight.shadow.camera;
+      cam.left = -this.shadowRange;
+      cam.right = this.shadowRange;
+      cam.top = this.shadowRange;
+      cam.bottom = -this.shadowRange;
+      cam.updateProjectionMatrix();
+    }
     if (
       this.sunLight.shadow.mapSize.width !== q.shadowMapSize ||
       this.sunLight.shadow.mapSize.height !== q.shadowMapSize

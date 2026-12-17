@@ -36,6 +36,9 @@ export const EXTRA_USER_MODELS = [
   'Avenue_Road',
   'Russian_Roads',
   'LowPoly_Forest',
+  'Desert_Houses',
+  'Old_Concrete_Buildings',
+  'City_Building_Pack',
 ] as const;
 
 export type CriticalModelName = (typeof CRITICAL_VELORA_MODELS)[number];
@@ -67,6 +70,12 @@ export interface MeshPart {
   localMatrix: THREE.Matrix4;
   castShadow: boolean;
   receiveShadow: boolean;
+}
+
+export interface BuildingArchetype {
+  id: string;
+  parts: MeshPart[];
+  size: THREE.Vector3;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -145,9 +154,21 @@ export class AssetManager {
   async loadSecondaryAssets(): Promise<void> {
     const profile = getNetworkProfile();
     const concurrency = profile === 'slow' ? 1 : profile === 'medium' ? 2 : 4;
-    const queue: AnyModelName[] = ['Mercedes_C63_DTM', ...SECONDARY_VELORA_MODELS];
+    const queue: AnyModelName[] = [
+      'Mercedes_C63_DTM',
+      ...SECONDARY_VELORA_MODELS,
+      'Desert_Houses',
+    ];
     if (profile !== 'slow') {
-      queue.push('Alpine_Villa', 'Alpine_Rocks', 'LowPoly_Forest', 'Road_Roller_ARP35');
+      queue.push(
+        'Alpine_Villa',
+        'Old_Concrete_Buildings',
+        'City_Building_Pack',
+        'Alpine_Rocks',
+        'LowPoly_Forest',
+        'Road_Roller',
+        'Road_Roller_ARP35',
+      );
     }
 
     let cursor = 0;
@@ -251,8 +272,7 @@ export class AssetManager {
       resources.trackGeometry(geo);
 
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-      const mat = mats[0] ?? new THREE.MeshStandardMaterial({ color: 0xcccccc });
-      resources.trackMaterial(mat);
+      const mat = mats[0] ?? resources.trackMaterial(new THREE.MeshStandardMaterial({ color: 0xcccccc }));
 
       parts.push({
         geometry: geo,
@@ -264,5 +284,135 @@ export class AssetManager {
     });
 
     return parts;
+  }
+
+  /**
+   * Extracts individual centered & ground-aligned building archetypes from multi-building GLB packs.
+   * Supports prefix grouping (e.g. Old_Concrete_Buildings), per-node splitting (Desert_Houses),
+   * and spatial XZ bounding-box clustering (City_Building_Pack).
+   */
+  extractBuildingArchetypes(
+    name: AnyModelName,
+    resources: ResourceManager,
+    mode: 'per-node' | 'by-prefix' | 'spatial-cluster',
+    targetHeightRange: [number, number],
+  ): BuildingArchetype[] {
+    if (!this.scenes.has(name)) return [];
+    const root = this.getModelScene(name);
+    root.updateMatrixWorld(true);
+    const rootInv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+
+    interface RawMeshItem {
+      mesh: THREE.Mesh;
+      localMatrix: THREE.Matrix4;
+      box: THREE.Box3;
+      groupKey: string;
+    }
+
+    const items: RawMeshItem[] = [];
+    root.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const localMatrix = new THREE.Matrix4().multiplyMatrices(rootInv, obj.matrixWorld);
+      if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
+      const box = obj.geometry.boundingBox!.clone().applyMatrix4(localMatrix);
+      const sz = new THREE.Vector3();
+      box.getSize(sz);
+      if (sz.y < 0.05 || Math.max(sz.x, sz.z) < 0.05) return;
+
+      let groupKey = obj.name || `node_${items.length}`;
+      if (mode === 'by-prefix') {
+        const m = obj.name.match(/^(building[\s_]*\d+)/i);
+        groupKey = m ? m[1].toLowerCase() : obj.name;
+      }
+      items.push({ mesh: obj, localMatrix, box, groupKey });
+    });
+
+    if (items.length === 0) return [];
+
+    const groups = new Map<string, RawMeshItem[]>();
+    if (mode === 'spatial-cluster') {
+      const parent = items.map((_, i) => i);
+      const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+      const unite = (a: number, b: number) => {
+        const ra = find(a);
+        const rb = find(b);
+        if (ra !== rb) parent[rb] = ra;
+      };
+      const margin = 4.5;
+      for (let i = 0; i < items.length; i++) {
+        const a = items[i].box;
+        for (let j = i + 1; j < items.length; j++) {
+          const b = items[j].box;
+          const overlapX = a.max.x + margin >= b.min.x && b.max.x + margin >= a.min.x;
+          const overlapZ = a.max.z + margin >= b.min.z && b.max.z + margin >= a.min.z;
+          const overlapY = a.max.y + margin >= b.min.y && b.max.y + margin >= a.min.y;
+          if (overlapX && overlapZ && overlapY) {
+            unite(i, j);
+          }
+        }
+      }
+      for (let i = 0; i < items.length; i++) {
+        const key = `cluster_${find(i)}`;
+        const arr = groups.get(key) ?? [];
+        arr.push(items[i]);
+        groups.set(key, arr);
+      }
+    } else {
+      for (const item of items) {
+        const arr = groups.get(item.groupKey) ?? [];
+        arr.push(item);
+        groups.set(item.groupKey, arr);
+      }
+    }
+
+    const archetypes: BuildingArchetype[] = [];
+    const [minTargetH, maxTargetH] = targetHeightRange;
+
+    for (const [id, groupItems] of groups.entries()) {
+      const totalBox = new THREE.Box3();
+      for (const it of groupItems) totalBox.union(it.box);
+      const rawSize = new THREE.Vector3();
+      totalBox.getSize(rawSize);
+      if (rawSize.y <= 0.1 || Math.max(rawSize.x, rawSize.z) > rawSize.y * 8) continue;
+
+      const rawCenter = new THREE.Vector3();
+      totalBox.getCenter(rawCenter);
+
+      // Normalize scale uniformly into realistic architectural height range
+      const desiredH = THREE.MathUtils.clamp(
+        minTargetH + ((archetypes.length * 0.37) % 1) * (maxTargetH - minTargetH),
+        minTargetH,
+        maxTargetH,
+      );
+      const scale = desiredH / rawSize.y;
+      const centerOffset = new THREE.Matrix4().makeTranslation(-rawCenter.x, -totalBox.min.y, -rawCenter.z);
+      const scaleMat = new THREE.Matrix4().makeScale(scale, scale, scale);
+      const bakeRoot = new THREE.Matrix4().multiplyMatrices(scaleMat, centerOffset);
+
+      const parts: MeshPart[] = [];
+      for (const it of groupItems) {
+        const geo = it.mesh.geometry.clone();
+        const combined = new THREE.Matrix4().multiplyMatrices(bakeRoot, it.localMatrix);
+        geo.applyMatrix4(combined);
+        resources.trackGeometry(geo);
+        const mats = Array.isArray(it.mesh.material) ? it.mesh.material : [it.mesh.material];
+        const mat = mats[0] ?? resources.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x999999 }));
+        parts.push({
+          geometry: geo,
+          material: mat,
+          localMatrix: new THREE.Matrix4(),
+          castShadow: true,
+          receiveShadow: true,
+        });
+      }
+
+      archetypes.push({
+        id,
+        parts,
+        size: new THREE.Vector3(rawSize.x * scale, rawSize.y * scale, rawSize.z * scale),
+      });
+    }
+
+    return archetypes;
   }
 }

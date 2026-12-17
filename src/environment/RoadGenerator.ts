@@ -183,21 +183,37 @@ export class RoadGenerator {
           '#include <common>',
           `#include <common>
            uniform float uWetness;
-           varying vec3 vRoadWorldPos;`,
+           varying vec3 vRoadWorldPos;
+           float rHash(vec2 p) {
+             p = fract(p * vec2(123.34, 456.21));
+             p += dot(p, p + 45.32);
+             return fract(p.x * p.y);
+           }
+           float rNoise(vec2 p) {
+             vec2 i = floor(p);
+             vec2 f = fract(p);
+             vec2 u = f * f * (3.0 - 2.0 * f);
+             return mix(
+               mix(rHash(i), rHash(i + vec2(1.0, 0.0)), u.x),
+               mix(rHash(i + vec2(0.0, 1.0)), rHash(i + vec2(1.0, 1.0)), u.x),
+               u.y
+             );
+           }`,
         )
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
            float aggSparkle = fract(sin(dot(floor(vRoadWorldPos.xz * 24.0), vec2(12.9898, 78.233))) * 43758.5453);
-           diffuseColor.rgb *= 0.95 + step(0.92, aggSparkle) * 0.13;
-           diffuseColor.rgb *= mix(1.0, 0.64, clamp(uWetness, 0.0, 1.0));`,
+           float microBreakup = rNoise(vRoadWorldPos.xz * 0.75) * 0.65 + rNoise(vRoadWorldPos.xz * 3.2) * 0.35;
+           diffuseColor.rgb *= (0.91 + microBreakup * 0.16) * (0.95 + step(0.92, aggSparkle) * 0.13);
+           diffuseColor.rgb *= mix(1.0, 0.62, clamp(uWetness, 0.0, 1.0));`,
         )
         .replace(
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
            float puddleWave = sin(vRoadWorldPos.x * 0.17 + vRoadWorldPos.z * 0.11) * cos(vRoadWorldPos.z * 0.23 - vRoadWorldPos.x * 0.13);
            float puddleMask = smoothstep(0.16, 0.56, puddleWave) * clamp(uWetness, 0.0, 1.0);
-           roughnessFactor = mix(roughnessFactor, 0.09, puddleMask * 0.92);`,
+           roughnessFactor = mix(roughnessFactor, 0.08, puddleMask * 0.94);`,
         );
     };
 
@@ -420,8 +436,8 @@ export class RoadGenerator {
               guardrailMats.push(dummy.matrix.clone());
             }
 
-            const boxPos = pos.clone().addScaledVector(s.up, 0.45);
-            physics.addStaticBox(0.18, 0.55, 3.1, boxPos, dummy.quaternion, 0.28, 0.22);
+            const boxPos = pos.clone().addScaledVector(s.up, 0.42);
+            physics.addStaticBox(0.22, 0.62, 3.1, boxPos, dummy.quaternion, 0.14, 0.18);
           }
         }
       }

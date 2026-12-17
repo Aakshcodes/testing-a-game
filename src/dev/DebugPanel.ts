@@ -92,7 +92,14 @@ export class DebugPanel {
     envFolder
       .addBinding(state.settings, 'weather', {
         label: 'Weather',
-        options: { Clear: 'clear', Overcast: 'overcast', Rain: 'rain' },
+        options: {
+          Clear: 'clear',
+          Overcast: 'overcast',
+          'Valley Mist': 'mist',
+          'Alpine Rain': 'rain',
+          Snowfall: 'snow',
+          Thunderstorm: 'storm',
+        },
       })
       .on('change', () => callbacks.onApplySettings());
     envFolder

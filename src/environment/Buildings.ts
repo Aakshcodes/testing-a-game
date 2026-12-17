@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AssetManager, getNetworkProfile } from '../core/AssetManager';
+import { AnyModelName, AssetManager, BuildingArchetype, getNetworkProfile } from '../core/AssetManager';
 import { ResourceManager } from '../optimization/ResourceManager';
 import { PhysicsWorld } from '../physics/PhysicsWorld';
 import { RoadGenerator } from './RoadGenerator';
@@ -10,10 +10,23 @@ interface CheckpointGateVisual {
   beaconMaterials: THREE.MeshStandardMaterial[];
 }
 
+interface BirdFlight {
+  radius: number;
+  speed: number;
+  phase: number;
+  baseY: number;
+  centerX: number;
+  centerZ: number;
+  wingPhase: number;
+}
+
 export class Buildings {
   readonly group = new THREE.Group();
   readonly checkpointGates: CheckpointGateVisual[] = [];
   private startBannerMat!: THREE.MeshStandardMaterial;
+  private birdMesh: THREE.InstancedMesh | null = null;
+  private birdFlights: BirdFlight[] = [];
+  private birdDummy = new THREE.Object3D();
 
   constructor(
     road: RoadGenerator,
@@ -25,30 +38,38 @@ export class Buildings {
     this.group.name = 'BuildingsAndLandmarks';
 
     this.buildStartGantry(road, physics, resources);
+    this.buildCheckpointGates(road, resources);
+    this.buildLakeOverlookPier(road, terrain, resources);
+    this.buildAmbientBirds(road, resources);
+
     const worldGen = resources.generation;
 
-    if (assets.hasModel('Chalet')) {
-      this.placeVeloraChalet(road, terrain, assets, physics, resources);
-    } else {
+    const placeOrStream = (name: AnyModelName, fn: () => void) => {
+      if (assets.hasModel(name)) {
+        fn();
+        return;
+      }
       void assets
-        .ensureModelLoaded('Chalet')
+        .ensureModelLoaded(name)
         .then(() => {
           if (resources.generation !== worldGen) return;
-          this.placeVeloraChalet(road, terrain, assets, physics, resources);
+          fn();
         })
         .catch(() => {});
-    }
+    };
 
-    this.buildCheckpointGates(road, resources);
+    placeOrStream('Chalet', () => this.placeVeloraChalet(road, terrain, assets, physics, resources));
+    placeOrStream('Desert_Houses', () => this.placeDesertSettlementHouses(road, terrain, assets, physics, resources));
 
     if (getNetworkProfile() !== 'slow') {
-      void assets
-        .ensureModelLoaded('Alpine_Villa')
-        .then(() => {
-          if (resources.generation !== worldGen) return;
-          this.placeAlpineVilla(road, terrain, assets, physics, resources);
-        })
-        .catch(() => {});
+      placeOrStream('Alpine_Villa', () => this.placeAlpineVilla(road, terrain, assets, physics, resources));
+      placeOrStream('Old_Concrete_Buildings', () =>
+        this.placeConcreteCityDistrict(road, terrain, assets, physics, resources),
+      );
+      placeOrStream('City_Building_Pack', () =>
+        this.placeCitySkylineBlocks(road, terrain, assets, physics, resources),
+      );
+      placeOrStream('Road_Roller', () => this.placeRoadWorksBay(road, terrain, assets, physics, resources));
     }
   }
 
@@ -97,6 +118,25 @@ export class Buildings {
     physics.addStaticBox(0.22, 2.9, 0.22, rpWorld, gantry.quaternion);
   }
 
+  private sampleGroundFootprint(
+    terrain: TerrainGenerator,
+    x: number,
+    z: number,
+    radius: number,
+  ): { centerH: number; minH: number; maxH: number; roadDist: number } {
+    const center = terrain.sampleHeightAndRoadDist(x, z);
+    const h1 = terrain.sampleHeightAndRoadDist(x + radius, z).height;
+    const h2 = terrain.sampleHeightAndRoadDist(x - radius, z).height;
+    const h3 = terrain.sampleHeightAndRoadDist(x, z + radius).height;
+    const h4 = terrain.sampleHeightAndRoadDist(x, z - radius).height;
+    return {
+      centerH: center.height,
+      minH: Math.min(center.height, h1, h2, h3, h4),
+      maxH: Math.max(center.height, h1, h2, h3, h4),
+      roadDist: center.roadDist,
+    };
+  }
+
   private placeVeloraChalet(
     road: RoadGenerator,
     terrain: TerrainGenerator,
@@ -141,8 +181,9 @@ export class Buildings {
   ): void {
     const idx = Math.min(road.samples.length - 1, Math.floor(road.samples.length * 0.18));
     const s = road.samples[idx];
-    const sidePos = s.position.clone().addScaledVector(s.right, -(road.roadWidth * 0.5 + 13.0));
-    const groundY = terrain.getHeightAt(sidePos.x, sidePos.z);
+    const sidePos = s.position.clone().addScaledVector(s.right, -(road.roadWidth * 0.5 + 13.5));
+    const fp = this.sampleGroundFootprint(terrain, sidePos.x, sidePos.z, 4.5);
+    if (fp.roadDist < road.roadWidth * 0.5 + 8.0) return;
 
     const villa = assets.cloneModel('Alpine_Villa');
     villa.updateMatrixWorld(true);
@@ -165,20 +206,383 @@ export class Buildings {
       }
     });
     wrapper.add(villa);
-    wrapper.position.set(sidePos.x, groundY - 0.25, sidePos.z);
-    wrapper.lookAt(s.position.x, groundY - 0.25, s.position.z);
+    wrapper.position.set(sidePos.x, fp.minH - 0.15, sidePos.z);
+    wrapper.lookAt(s.position.x, fp.minH - 0.15, s.position.z);
 
     const plinth = new THREE.Mesh(
-      resources.trackGeometry(new THREE.BoxGeometry(12.2, 2.8, 10.5)),
+      resources.trackGeometry(new THREE.BoxGeometry(12.2, 3.2, 10.5)),
       resources.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x52565e, roughness: 0.94 })),
     );
-    plinth.position.set(0, -1.38, 0);
+    plinth.position.set(0, -1.58, 0);
+    plinth.receiveShadow = true;
     wrapper.add(plinth);
 
     resources.trackObject(wrapper);
     this.group.add(wrapper);
 
-    physics.addStaticBox(5.5, 3.0, 4.8, new THREE.Vector3(sidePos.x, groundY + 2.5, sidePos.z), wrapper.quaternion);
+    physics.addStaticBox(5.5, 3.0, 4.8, new THREE.Vector3(sidePos.x, fp.minH + 2.5, sidePos.z), wrapper.quaternion);
+  }
+
+  private placeArchetypeInstances(
+    archetypes: BuildingArchetype[],
+    placements: { archetypeIndex: number; pos: THREE.Vector3; lookTarget: THREE.Vector3; scale: number }[],
+    physics: PhysicsWorld,
+    resources: ResourceManager,
+    withPlinth: boolean,
+  ): void {
+    if (archetypes.length === 0 || placements.length === 0) return;
+
+    const perArchetype = new Map<number, THREE.Matrix4[]>();
+    const plinthMatrices: THREE.Matrix4[] = [];
+    const dummy = new THREE.Object3D();
+
+    for (const p of placements) {
+      const arch = archetypes[p.archetypeIndex % archetypes.length];
+      dummy.position.copy(p.pos);
+      dummy.lookAt(p.lookTarget.x, p.pos.y, p.lookTarget.z);
+      dummy.scale.setScalar(p.scale);
+      dummy.updateMatrix();
+
+      const arr = perArchetype.get(p.archetypeIndex % archetypes.length) ?? [];
+      arr.push(dummy.matrix.clone());
+      perArchetype.set(p.archetypeIndex % archetypes.length, arr);
+
+      if (withPlinth) {
+        const pw = Math.max(4.5, arch.size.x * p.scale * 1.04);
+        const pd = Math.max(4.5, arch.size.z * p.scale * 1.04);
+        dummy.position.set(p.pos.x, p.pos.y - 1.45, p.pos.z);
+        dummy.scale.set(pw, 3.0, pd);
+        dummy.updateMatrix();
+        plinthMatrices.push(dummy.matrix.clone());
+      }
+
+      // Add static physics box for close roadside buildings
+      const hx = Math.max(1.8, arch.size.x * p.scale * 0.46);
+      const hy = Math.max(2.0, arch.size.y * p.scale * 0.5);
+      const hz = Math.max(1.8, arch.size.z * p.scale * 0.46);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      physics.addStaticBox(
+        hx,
+        hy,
+        hz,
+        new THREE.Vector3(p.pos.x, p.pos.y + hy - 0.1, p.pos.z),
+        dummy.quaternion,
+      );
+    }
+
+    for (const [archIdx, matrices] of perArchetype.entries()) {
+      const arch = archetypes[archIdx];
+      for (const part of arch.parts) {
+        const inst = new THREE.InstancedMesh(part.geometry, part.material, matrices.length);
+        inst.castShadow = part.castShadow;
+        inst.receiveShadow = part.receiveShadow;
+        inst.frustumCulled = true;
+        for (let i = 0; i < matrices.length; i++) {
+          inst.setMatrixAt(i, matrices[i]);
+        }
+        inst.instanceMatrix.needsUpdate = true;
+        inst.computeBoundingSphere();
+        this.group.add(inst);
+      }
+    }
+
+    if (plinthMatrices.length > 0) {
+      const plinthGeo = resources.trackGeometry(new THREE.BoxGeometry(1, 1, 1));
+      const plinthMat = resources.trackMaterial(
+        new THREE.MeshStandardMaterial({ color: 0x4c5159, roughness: 0.94, metalness: 0.04 }),
+      );
+      const plinthInst = new THREE.InstancedMesh(plinthGeo, plinthMat, plinthMatrices.length);
+      plinthInst.receiveShadow = true;
+      plinthInst.castShadow = false;
+      for (let i = 0; i < plinthMatrices.length; i++) {
+        plinthInst.setMatrixAt(i, plinthMatrices[i]);
+      }
+      plinthInst.instanceMatrix.needsUpdate = true;
+      plinthInst.computeBoundingSphere();
+      this.group.add(plinthInst);
+    }
+  }
+
+  private placeDesertSettlementHouses(
+    road: RoadGenerator,
+    terrain: TerrainGenerator,
+    assets: AssetManager,
+    physics: PhysicsWorld,
+    resources: ResourceManager,
+  ): void {
+    const archetypes = assets.extractBuildingArchetypes('Desert_Houses', resources, 'per-node', [4.8, 7.6]);
+    if (archetypes.length === 0) return;
+
+    const placements: { archetypeIndex: number; pos: THREE.Vector3; lookTarget: THREE.Vector3; scale: number }[] = [];
+    const n = road.samples.length;
+    const minDist = road.roadWidth * 0.5 + 10.5;
+    let seedIdx = 0;
+
+    // Group modest cottages into mountain & lakeside hamlets along non-cliff shoulders
+    for (let i = 10; i < n - 8; i += 16) {
+      const s = road.samples[i];
+      const side = seedIdx % 2 === 0 ? 1 : -1;
+      const lat = side * (minDist + 3.5 + (seedIdx % 4) * 3.0);
+      const x = s.position.x + s.right.x * lat;
+      const z = s.position.z + s.right.z * lat;
+
+      const fp = this.sampleGroundFootprint(terrain, x, z, 3.8);
+      if (fp.roadDist < minDist || fp.minH < road.waterLevel + 1.0 || fp.maxH - fp.minH > 3.2) {
+        seedIdx++;
+        continue;
+      }
+
+      placements.push({
+        archetypeIndex: seedIdx % archetypes.length,
+        pos: new THREE.Vector3(x, fp.minH - 0.12, z),
+        lookTarget: s.position.clone(),
+        scale: 0.92 + (seedIdx % 3) * 0.1,
+      });
+      seedIdx++;
+      if (placements.length >= 22) break;
+    }
+
+    this.placeArchetypeInstances(archetypes, placements, physics, resources, true);
+  }
+
+  private placeConcreteCityDistrict(
+    road: RoadGenerator,
+    terrain: TerrainGenerator,
+    assets: AssetManager,
+    physics: PhysicsWorld,
+    resources: ResourceManager,
+  ): void {
+    const archetypes = assets.extractBuildingArchetypes('Old_Concrete_Buildings', resources, 'by-prefix', [11.5, 17.5]);
+    if (archetypes.length === 0) return;
+
+    const placements: { archetypeIndex: number; pos: THREE.Vector3; lookTarget: THREE.Vector3; scale: number }[] = [];
+    const n = road.samples.length;
+    const minDist = road.roadWidth * 0.5 + 13.5;
+    let count = 0;
+
+    // Place concrete multi-story blocks in low/moderate valley corridors & urban stretches
+    for (let i = 20; i < n - 12; i += 22) {
+      const s = road.samples[i];
+      if (Math.abs(s.curvature) > 0.28 || s.position.y > 26) continue;
+
+      for (const side of [-1, 1] as const) {
+        const lat = side * (minDist + ((count + i) % 3) * 2.5);
+        const x = s.position.x + s.right.x * lat;
+        const z = s.position.z + s.right.z * lat;
+
+        const fp = this.sampleGroundFootprint(terrain, x, z, 5.5);
+        if (fp.roadDist < minDist || fp.minH < road.waterLevel + 1.2 || fp.maxH - fp.minH > 3.6) {
+          continue;
+        }
+        // Keep away from lake water center
+        if (Math.hypot(x - road.lakeCenter.x, z - road.lakeCenter.z) < 88) continue;
+
+        placements.push({
+          archetypeIndex: count % archetypes.length,
+          pos: new THREE.Vector3(x, fp.minH - 0.15, z),
+          lookTarget: s.position.clone(),
+          scale: 0.95 + (count % 3) * 0.08,
+        });
+        count++;
+        if (placements.length >= 14) break;
+      }
+      if (placements.length >= 14) break;
+    }
+
+    this.placeArchetypeInstances(archetypes, placements, physics, resources, true);
+  }
+
+  private placeCitySkylineBlocks(
+    road: RoadGenerator,
+    terrain: TerrainGenerator,
+    assets: AssetManager,
+    physics: PhysicsWorld,
+    resources: ResourceManager,
+  ): void {
+    const archetypes = assets.extractBuildingArchetypes('City_Building_Pack', resources, 'spatial-cluster', [10.0, 21.0]);
+    if (archetypes.length === 0) return;
+
+    const placements: { archetypeIndex: number; pos: THREE.Vector3; lookTarget: THREE.Vector3; scale: number }[] = [];
+    const n = road.samples.length;
+    const isCityBias = road.roadStyle === 'avenue' || road.totalLength > 2150;
+    const step = isCityBias ? 14 : 26;
+    const maxBuildings = isCityBias ? 22 : 12;
+    const minDist = road.roadWidth * 0.5 + 14.5;
+    let idxCounter = 0;
+
+    for (let i = 28; i < n - 14; i += step) {
+      const s = road.samples[i];
+      if (s.position.y > 24 || Math.abs(s.curvature) > 0.25) continue;
+
+      const side = idxCounter % 2 === 0 ? -1 : 1;
+      const lat = side * (minDist + 2.0 + (idxCounter % 3) * 3.5);
+      const x = s.position.x + s.right.x * lat;
+      const z = s.position.z + s.right.z * lat;
+
+      const fp = this.sampleGroundFootprint(terrain, x, z, 5.2);
+      if (fp.roadDist < minDist || fp.minH < road.waterLevel + 1.4 || fp.maxH - fp.minH > 3.8) {
+        idxCounter++;
+        continue;
+      }
+      if (Math.hypot(x - road.lakeCenter.x, z - road.lakeCenter.z) < 92) {
+        idxCounter++;
+        continue;
+      }
+
+      placements.push({
+        archetypeIndex: idxCounter % archetypes.length,
+        pos: new THREE.Vector3(x, fp.minH - 0.2, z),
+        lookTarget: s.position.clone(),
+        scale: 0.9 + (idxCounter % 4) * 0.08,
+      });
+      idxCounter++;
+      if (placements.length >= maxBuildings) break;
+    }
+
+    this.placeArchetypeInstances(archetypes, placements, physics, resources, true);
+  }
+
+  private placeRoadWorksBay(
+    road: RoadGenerator,
+    terrain: TerrainGenerator,
+    assets: AssetManager,
+    physics: PhysicsWorld,
+    resources: ResourceManager,
+  ): void {
+    const idx = Math.min(road.samples.length - 1, Math.floor(road.samples.length * 0.08));
+    const s = road.samples[idx];
+    const sidePos = s.position.clone().addScaledVector(s.right, -(road.roadWidth * 0.5 + 5.8));
+    const fp = this.sampleGroundFootprint(terrain, sidePos.x, sidePos.z, 2.2);
+    if (fp.roadDist < road.roadWidth * 0.5 + 4.2 || fp.maxH - fp.minH > 1.8) return;
+
+    const roller = assets.cloneModel('Road_Roller');
+    roller.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(roller);
+    const size = new THREE.Vector3();
+    box.getSize(size);
+    const scale = 4.6 / Math.max(0.1, size.z, size.x);
+    roller.scale.multiplyScalar(scale);
+    roller.updateMatrixWorld(true);
+    box.setFromObject(roller);
+    const center = new THREE.Vector3();
+    box.getCenter(center);
+
+    const bay = new THREE.Group();
+    roller.position.set(-center.x, -box.min.y, -center.z);
+    roller.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+    bay.add(roller);
+    bay.position.set(sidePos.x, fp.minH + 0.05, sidePos.z);
+    bay.lookAt(sidePos.clone().add(s.tangent));
+    resources.trackObject(bay);
+    this.group.add(bay);
+
+    physics.addStaticBox(1.2, 1.3, 2.2, new THREE.Vector3(sidePos.x, fp.minH + 1.3, sidePos.z), bay.quaternion);
+  }
+
+  private buildLakeOverlookPier(road: RoadGenerator, terrain: TerrainGenerator, resources: ResourceManager): void {
+    const shoreAngle = 0.45;
+    const dockDist = 86;
+    const x = road.lakeCenter.x + Math.cos(shoreAngle) * dockDist;
+    const z = road.lakeCenter.z + Math.sin(shoreAngle) * dockDist;
+    const shoreH = terrain.getHeightAt(x, z);
+    const deckY = Math.max(road.waterLevel + 0.48, shoreH + 0.15);
+
+    const woodMat = resources.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x6f4e37, roughness: 0.88, metalness: 0.04 }),
+    );
+    const lanternMat = resources.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color: 0xffe4a8,
+        emissive: 0xffb347,
+        emissiveIntensity: 1.4,
+        roughness: 0.3,
+      }),
+    );
+
+    const pier = new THREE.Group();
+    pier.position.set(x, deckY, z);
+    pier.lookAt(road.lakeCenter.x, deckY, road.lakeCenter.z);
+
+    const deck = new THREE.Mesh(resources.trackGeometry(new THREE.BoxGeometry(3.8, 0.24, 11.0)), woodMat);
+    deck.position.set(0, 0, 4.5);
+    deck.castShadow = true;
+    deck.receiveShadow = true;
+    pier.add(deck);
+
+    const postGeo = resources.trackGeometry(new THREE.CylinderGeometry(0.14, 0.16, 3.2, 8));
+    for (const px of [-1.6, 1.6]) {
+      for (const pz of [0.5, 4.5, 8.8]) {
+        const post = new THREE.Mesh(postGeo, woodMat);
+        post.position.set(px, -1.2, pz);
+        post.castShadow = true;
+        pier.add(post);
+      }
+    }
+
+    const lantern = new THREE.Mesh(resources.trackGeometry(new THREE.BoxGeometry(0.32, 0.42, 0.32)), lanternMat);
+    lantern.position.set(-1.6, 0.6, 8.8);
+    pier.add(lantern);
+
+    this.group.add(pier);
+  }
+
+  private buildAmbientBirds(road: RoadGenerator, resources: ResourceManager): void {
+    // Minimal V-wing bird mesh (4 triangles = 12 verts) rendered in 1 InstancedMesh draw call
+    const verts = new Float32Array([
+      0, 0, 0.25, -0.7, 0.16, -0.1, 0, 0, -0.18,
+      0, 0, 0.25, 0, 0, -0.18, 0.7, 0.16, -0.1,
+    ]);
+    const geo = resources.trackGeometry(new THREE.BufferGeometry());
+    geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+    geo.computeVertexNormals();
+
+    const mat = resources.trackMaterial(
+      new THREE.MeshBasicMaterial({ color: 0x1d232b, side: THREE.DoubleSide }),
+    );
+    const birdCount = 14;
+    this.birdMesh = new THREE.InstancedMesh(geo, mat, birdCount);
+    this.birdMesh.frustumCulled = false;
+    this.birdMesh.castShadow = false;
+    this.group.add(this.birdMesh);
+
+    this.birdFlights = [];
+    for (let i = 0; i < birdCount; i++) {
+      this.birdFlights.push({
+        radius: 55 + (i % 5) * 28,
+        speed: 0.11 + (i % 4) * 0.03,
+        phase: (i / birdCount) * Math.PI * 2,
+        baseY: 36 + (i % 6) * 7.5,
+        centerX: road.lakeCenter.x + ((i % 3) - 1) * 85,
+        centerZ: road.lakeCenter.z + ((Math.floor(i / 3) % 3) - 1) * 95,
+        wingPhase: i * 1.3,
+      });
+    }
+    this.update(0);
+  }
+
+  update(time: number): void {
+    if (!this.birdMesh) return;
+    for (let i = 0; i < this.birdFlights.length; i++) {
+      const f = this.birdFlights[i];
+      const angle = f.phase + time * f.speed;
+      const bx = f.centerX + Math.cos(angle) * f.radius;
+      const bz = f.centerZ + Math.sin(angle) * f.radius;
+      const by = f.baseY + Math.sin(time * 0.9 + f.wingPhase) * 2.2;
+      const flap = 0.65 + Math.sin(time * 7.5 + f.wingPhase) * 0.55;
+
+      this.birdDummy.position.set(bx, by, bz);
+      this.birdDummy.rotation.set(0, -angle, Math.sin(time * 0.6 + f.phase) * 0.14);
+      this.birdDummy.scale.set(1.1, flap, 1.1);
+      this.birdDummy.updateMatrix();
+      this.birdMesh.setMatrixAt(i, this.birdDummy.matrix);
+    }
+    this.birdMesh.instanceMatrix.needsUpdate = true;
   }
 
   private buildCheckpointGates(road: RoadGenerator, resources: ResourceManager): void {

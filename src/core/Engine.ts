@@ -64,6 +64,8 @@ export class Engine {
   private avgFrameMs = 16.7;
   private slowQualityChecks = 0;
   private autoScaledQuality = false;
+  private lowBatteryChecks = 0;
+  private autoScaledBattery = false;
   private spawnToken = 0;
   private worldToken = 0;
   private readonly tmpForward = new THREE.Vector3();
@@ -422,6 +424,7 @@ export class Engine {
       this.lighting.syncWithSky(this.sky.state);
       this.road.setNightMode(this.sky.state.isNight);
     }
+    this.weather.setParticleBudget(QUALITY_CONFIG[s.quality].rainCount);
     this.weather.setWeather(s.weather);
     this.input.setBindings(s.bindings, s.steeringSensitivity);
     this.audio.applySettings(s);
@@ -536,7 +539,9 @@ export class Engine {
       this.raceManager.notifyPedalInput(drivingInput.throttle, drivingInput.brake);
     }
 
-    const surfaceGrip = this.road.baseGripMultiplier * (1 - this.weather.wetness * 0.2);
+    const surfaceGrip =
+      this.road.baseGripMultiplier *
+      (this.state.settings.weather === 'snow' ? 0.86 : 1 - this.weather.wetness * 0.2);
     this.traffic?.stepPhysics(fixedDt, this.vehicle.root.position);
     this.vehicle.stepPhysics(drivingInput, fixedDt, surfaceGrip);
     this.physics.step(fixedDt);
@@ -571,6 +576,18 @@ export class Engine {
           const resized = this.renderer.stepAdaptiveResolution(this.avgFrameMs, this.state.settings);
           if (resized) {
             this.postProcessing?.resize(window.innerWidth, window.innerHeight);
+          }
+          if (!this.autoScaledBattery && this.renderer.getAdaptiveScale() <= 0.65 && this.avgFrameMs > 36.0) {
+            this.lowBatteryChecks++;
+            if (this.lowBatteryChecks >= 3) {
+              this.autoScaledBattery = true;
+              this.state.settings.quality = 'battery';
+              this.state.settings.postprocessing = false;
+              this.applySettings();
+              this.bus.emit('toast', { message: 'BATTERY SAVER ENABLED FOR SMOOTH FPS' });
+            }
+          } else {
+            this.lowBatteryChecks = 0;
           }
         } else if (this.state.settings.quality === 'high' && !this.autoScaledQuality) {
           if (this.avgFrameMs > 29.0) {
@@ -627,11 +644,22 @@ export class Engine {
       if (this.lighting && this.sky) {
         this.lighting.updateFollowTarget(this.vehicle.root.position, this.sky.state.sunDirection);
       }
-      this.weather.update(this.state.settings.weather, this.vehicle.root.position, frameDt);
+      this.weather.update(
+        this.state.settings.weather,
+        this.vehicle.root.position,
+        frameDt,
+        this.state.settings.reducedMotion,
+        this.renderer?.webgl.getPixelRatio() ?? 1,
+      );
+      this.sky?.setLightning(this.weather.lightningFlash);
+      if (this.weather.consumeThunderStrike()) {
+        this.audio.triggerThunder();
+      }
     }
 
     this.road.setWetness(this.weather.wetness);
     this.vegetation.update(this.elapsedTime, this.weather.windStrength);
+    this.buildings.update(this.elapsedTime);
 
     if (this.postProcessing && this.sky) {
       this.sky.update(this.elapsedTime, this.cameraManager.camera.position);

@@ -65,6 +65,7 @@ export class PostProcessing {
           luminanceThreshold: 1.02,
           luminanceSmoothing: 0.28,
           intensity: 0.42,
+          resolutionScale: settings.quality === 'adaptive' ? 0.5 : 1.0,
         }),
       );
     }

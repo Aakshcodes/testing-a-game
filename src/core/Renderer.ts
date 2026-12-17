@@ -73,6 +73,10 @@ export class Renderer {
   /**
    * Smoothly steps framebuffer resolution down before dropping scene detail when Adaptive is active.
    */
+  getAdaptiveScale(): number {
+    return this.adaptiveScale;
+  }
+
   stepAdaptiveResolution(frameMs: number, settings: GameSettings): boolean {
     if (settings.quality !== 'adaptive') return false;
     let next = this.adaptiveScale;

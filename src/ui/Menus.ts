@@ -9,6 +9,7 @@ import {
   TIME_ZONE_OPTIONS,
   TimeOfDayId,
   VEHICLE_ROSTER,
+  WEATHER_OPTIONS,
   WeatherModeId,
 } from '../config/GameConfig';
 import { GameState } from '../core/GameState';
@@ -175,6 +176,11 @@ export class Menus {
               (tz) => `<option value="${tz.id}" ${this.state.settings.timeOfDay === tz.id ? 'selected' : ''}>Sky: ${tz.label}</option>`,
             ).join('')}
           </select>
+          <select class="pill-select" data-title-weather aria-label="Weather Mode">
+            ${WEATHER_OPTIONS.map(
+              (w) => `<option value="${w.id}" ${this.state.settings.weather === w.id ? 'selected' : ''}>Weather: ${w.label}</option>`,
+            ).join('')}
+          </select>
           <select class="pill-select" data-title-quality aria-label="Quality Preset">
             <option value="high" ${this.state.settings.quality === 'high' ? 'selected' : ''}>Quality: High</option>
             <option value="adaptive" ${this.state.settings.quality === 'adaptive' ? 'selected' : ''}>Quality: Adaptive</option>
@@ -265,6 +271,12 @@ export class Menus {
 
     this.titleEl.querySelector('[data-title-tod]')?.addEventListener('change', (e) => {
       this.state.settings.timeOfDay = (e.target as HTMLSelectElement).value as TimeOfDayId;
+      this.state.saveSettings();
+      this.callbacks.onApplySettings();
+    });
+
+    this.titleEl.querySelector('[data-title-weather]')?.addEventListener('change', (e) => {
+      this.state.settings.weather = (e.target as HTMLSelectElement).value as WeatherModeId;
       this.state.saveSettings();
       this.callbacks.onApplySettings();
     });
@@ -363,9 +375,9 @@ export class Menus {
         <div class="setting-row">
           <label>Weather</label>
           <select data-s="weather">
-            <option value="clear" ${s.weather === 'clear' ? 'selected' : ''}>Clear</option>
-            <option value="overcast" ${s.weather === 'overcast' ? 'selected' : ''}>Overcast</option>
-            <option value="rain" ${s.weather === 'rain' ? 'selected' : ''}>Mountain Rain / Snow</option>
+            ${WEATHER_OPTIONS.map(
+              (w) => `<option value="${w.id}" ${s.weather === w.id ? 'selected' : ''}>${w.label}</option>`,
+            ).join('')}
           </select>
         </div>
         <div class="setting-row">
