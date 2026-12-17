@@ -5,6 +5,7 @@ All 21 models extracted from `Velora_Alpine_Assets.zip` (0 errors, 0 warnings in
 - `Vela_GT.glb`, `Road_Straight.glb`, `Road_PosX.glb`, `Road_NegX.glb`, `Chalet.glb`, `Guardrail.glb`, `Fence.glb`, `Delineator.glb`, `Streetlamp.glb`, `Cone.glb`, `Chevron_Left.glb`, `Chevron_Right.glb`, `Speed_50.glb`, `Boulder_01.glb`, `Boulder_02.glb`, `Boulder_03.glb`, `Spruce.glb`, `Fir.glb`, `Young_Pine.glb`, `Autumn_Maple.glb`, `Grass.glb`.
 
 ## 2. User-Provided Extra Models (Optimized with `@gltf-transform/cli` + Meshoptimizer + 1K WebP)
+- `Mercedes_C63_DTM.glb` (`0.97 MB`, optimized from `2017_mercedes-benz_c_63_amg_dtm.glb` `3.79 MB`): Drivable 2017 Mercedes-Benz C63 AMG DTM with separate wheels, tyres, brake rotors, calipers, steering wheel, and emissive lights.
 - `Road_Roller.glb` (`1.06 MB`, optimized from `road_roller.glb` `24.57 MB`): Drivable Kodiak Heavy Roller.
 - `Road_Roller_ARP35.glb` (`2.37 MB`, optimized from `road_roller_arp_35.glb` `32.89 MB`): Drivable ARP-35 Tandem Roller & roadside workzone prop.
 - `Alpine_Rocks.glb` (`1.96 MB`, optimized from `rocks.glb` `52.41 MB`): Canyon cliff rock outcrops.

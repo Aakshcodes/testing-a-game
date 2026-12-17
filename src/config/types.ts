@@ -10,7 +10,7 @@ export interface VehicleSpec {
   id: string;
   name: string;
   category: string;
-  modelName: 'Vela_GT' | 'Road_Roller' | 'Road_Roller_ARP35';
+  modelName: 'Vela_GT' | 'Mercedes_C63_DTM' | 'Road_Roller' | 'Road_Roller_ARP35';
   paintOverride?: string;
   rimOverride?: string;
   targetLengthMeters?: number;

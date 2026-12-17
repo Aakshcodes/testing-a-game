@@ -76,7 +76,13 @@ export class RaceManager {
       this.bus.emit('toast', { message: 'VEHICLE RECOVERED' });
     }
     const gate = this.road.checkpoints[this.lastPassedGateIdx] ?? this.road.checkpoints[0];
+    this.hasPrevPos = false;
     return gate.sample;
+  }
+
+  notifyTeleport(newPos: THREE.Vector3): void {
+    this.prevPos.copy(newPos);
+    this.hasPrevPos = true;
   }
 
   update(vehiclePos: THREE.Vector3, _telemetry: VehicleTelemetry, dt: number): void {

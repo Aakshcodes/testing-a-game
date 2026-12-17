@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import * as THREE from 'three';
 import { ROAD_STYLES, ROUTE_PRESETS } from '../src/config/routes.ts';
@@ -10,6 +11,7 @@ import { Transmission } from '../src/vehicle/Transmission.ts';
 test('Vehicle, route, road style, and quality registries are valid and unique', () => {
   const vehicleIds = new Set(VEHICLE_ROSTER.map((v) => v.id));
   assert.equal(vehicleIds.size, VEHICLE_ROSTER.length, 'Vehicle IDs must be unique');
+  assert.ok(vehicleIds.has('mercedes-c63-dtm'), 'Mercedes C63 AMG DTM must be registered');
 
   for (const v of VEHICLE_ROSTER) {
     assert.ok(v.massKg > 0, `${v.id} massKg must be positive`);
@@ -91,4 +93,19 @@ test('Transmission upshifts, downshifts, engages reverse, and resets cleanly', (
   // Reset restores Gear 1
   tx.reset();
   assert.equal(tx.displayGear, '1');
+});
+
+test('Mercedes_C63_DTM.glb is compressed and preserves wheel, rotor, caliper, and steering nodes', () => {
+  const glbPath = new URL('../public/Models/Mercedes_C63_DTM.glb', import.meta.url);
+  const buf = fs.readFileSync(glbPath);
+  assert.ok(buf.length < 1.5 * 1024 * 1024, `Expected Mercedes_C63_DTM.glb < 1.5 MB, got ${buf.length}`);
+  const jsonLen = buf.readUInt32LE(12);
+  const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8'));
+  const nodeNames = (gltf.nodes || []).map((n) => n.name || '');
+
+  assert.ok(nodeNames.some((n) => /LOD_A_WHEEL/i.test(n)), 'Must preserve wheel nodes');
+  assert.ok(nodeNames.some((n) => /LOD_A_TYRE/i.test(n)), 'Must preserve tyre nodes');
+  assert.ok(nodeNames.some((n) => /LOD_A_ROTOR/i.test(n)), 'Must preserve brake rotor nodes');
+  assert.ok(nodeNames.some((n) => /BRAKE_CALIPER/i.test(n)), 'Must preserve brake caliper nodes');
+  assert.ok(nodeNames.some((n) => /STEERING_WHEEL/i.test(n)), 'Must preserve cockpit steering wheel');
 });

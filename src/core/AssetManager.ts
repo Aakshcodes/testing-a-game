@@ -28,6 +28,7 @@ export const SECONDARY_VELORA_MODELS = [
 ] as const;
 
 export const EXTRA_USER_MODELS = [
+  'Mercedes_C63_DTM',
   'Road_Roller',
   'Road_Roller_ARP35',
   'Alpine_Rocks',
@@ -144,7 +145,7 @@ export class AssetManager {
   async loadSecondaryAssets(): Promise<void> {
     const profile = getNetworkProfile();
     const concurrency = profile === 'slow' ? 1 : profile === 'medium' ? 2 : 4;
-    const queue: AnyModelName[] = [...SECONDARY_VELORA_MODELS];
+    const queue: AnyModelName[] = ['Mercedes_C63_DTM', ...SECONDARY_VELORA_MODELS];
     if (profile !== 'slow') {
       queue.push('Alpine_Villa', 'Alpine_Rocks', 'LowPoly_Forest', 'Road_Roller_ARP35');
     }

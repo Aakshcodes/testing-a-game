@@ -5,9 +5,15 @@ import { PhysicsWorld } from '../physics/PhysicsWorld';
 import { RoadGenerator } from './RoadGenerator';
 import { TerrainGenerator } from './TerrainGenerator';
 
+interface CheckpointGateVisual {
+  group: THREE.Group;
+  beaconMaterials: THREE.MeshStandardMaterial[];
+}
+
 export class Buildings {
   readonly group = new THREE.Group();
-  readonly checkpointArchMeshes: THREE.Mesh[] = [];
+  readonly checkpointGates: CheckpointGateVisual[] = [];
+  private startBannerMat!: THREE.MeshStandardMaterial;
 
   constructor(
     road: RoadGenerator,
@@ -33,7 +39,7 @@ export class Buildings {
         .catch(() => {});
     }
 
-    this.buildCheckpointArches(road, resources);
+    this.buildCheckpointGates(road, resources);
 
     if (getNetworkProfile() !== 'slow') {
       void assets
@@ -41,14 +47,6 @@ export class Buildings {
         .then(() => {
           if (resources.generation !== worldGen) return;
           this.placeAlpineVilla(road, terrain, assets, physics, resources);
-        })
-        .catch(() => {});
-
-      void assets
-        .ensureModelLoaded('Road_Roller_ARP35')
-        .then(() => {
-          if (resources.generation !== worldGen) return;
-          this.placeRoadsideConstructionProp(road, assets, resources);
         })
         .catch(() => {});
     }
@@ -64,7 +62,7 @@ export class Buildings {
     const pillarMat = resources.trackMaterial(
       new THREE.MeshStandardMaterial({ color: 0x22262e, metalness: 0.72, roughness: 0.35 }),
     );
-    const bannerMat = resources.trackMaterial(
+    this.startBannerMat = resources.trackMaterial(
       new THREE.MeshStandardMaterial({
         color: 0x14171f,
         emissive: 0xf5b82e,
@@ -73,17 +71,17 @@ export class Buildings {
       }),
     );
 
-    const pillarGeo = resources.trackGeometry(new THREE.BoxGeometry(0.45, 5.8, 0.45));
+    const pillarGeo = resources.trackGeometry(new THREE.BoxGeometry(0.42, 6.2, 0.42));
     const leftPillar = new THREE.Mesh(pillarGeo, pillarMat);
-    leftPillar.position.set(-span * 0.5, 2.9, 0);
+    leftPillar.position.set(-span * 0.5, 2.75, 0);
     leftPillar.castShadow = true;
 
     const rightPillar = new THREE.Mesh(pillarGeo, pillarMat);
-    rightPillar.position.set(span * 0.5, 2.9, 0);
+    rightPillar.position.set(span * 0.5, 2.75, 0);
     rightPillar.castShadow = true;
 
-    const beamGeo = resources.trackGeometry(new THREE.BoxGeometry(span + 0.6, 1.05, 0.7));
-    const beam = new THREE.Mesh(beamGeo, bannerMat);
+    const beamGeo = resources.trackGeometry(new THREE.BoxGeometry(span + 0.6, 0.96, 0.65));
+    const beam = new THREE.Mesh(beamGeo, this.startBannerMat);
     beam.position.set(0, 5.55, 0);
     beam.castShadow = true;
 
@@ -95,8 +93,8 @@ export class Buildings {
     const rpWorld = new THREE.Vector3();
     leftPillar.getWorldPosition(lpWorld);
     rightPillar.getWorldPosition(rpWorld);
-    physics.addStaticBox(0.24, 2.9, 0.24, lpWorld, gantry.quaternion);
-    physics.addStaticBox(0.24, 2.9, 0.24, rpWorld, gantry.quaternion);
+    physics.addStaticBox(0.22, 2.9, 0.22, lpWorld, gantry.quaternion);
+    physics.addStaticBox(0.22, 2.9, 0.22, rpWorld, gantry.quaternion);
   }
 
   private placeVeloraChalet(
@@ -106,13 +104,13 @@ export class Buildings {
     physics: PhysicsWorld,
     resources: ResourceManager,
   ): void {
-    const s = road.samples[Math.min(road.samples.length - 1, 10)];
-    const sidePos = s.position.clone().addScaledVector(s.right, road.roadWidth * 0.5 + 10.2);
+    const s = road.samples[Math.min(road.samples.length - 1, 14)];
+    const sidePos = s.position.clone().addScaledVector(s.right, road.roadWidth * 0.5 + 11.2);
     const groundY = terrain.getHeightAt(sidePos.x, sidePos.z);
 
     const chalet = assets.cloneModel('Chalet');
-    chalet.position.set(sidePos.x, groundY - 0.15, sidePos.z);
-    chalet.lookAt(s.position.x, groundY - 0.15, s.position.z);
+    chalet.position.set(sidePos.x, groundY - 0.18, sidePos.z);
+    chalet.lookAt(s.position.x, groundY - 0.18, s.position.z);
     chalet.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
         obj.castShadow = true;
@@ -126,7 +124,7 @@ export class Buildings {
       resources.trackGeometry(new THREE.BoxGeometry(8.5, 2.4, 7.1)),
       resources.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x4b4f56, roughness: 0.94 })),
     );
-    plinth.position.set(0, -1.15, 0);
+    plinth.position.set(0, -1.18, 0);
     plinth.receiveShadow = true;
     chalet.add(plinth);
 
@@ -143,7 +141,7 @@ export class Buildings {
   ): void {
     const idx = Math.min(road.samples.length - 1, Math.floor(road.samples.length * 0.18));
     const s = road.samples[idx];
-    const sidePos = s.position.clone().addScaledVector(s.right, -(road.roadWidth * 0.5 + 12.5));
+    const sidePos = s.position.clone().addScaledVector(s.right, -(road.roadWidth * 0.5 + 13.0));
     const groundY = terrain.getHeightAt(sidePos.x, sidePos.z);
 
     const villa = assets.cloneModel('Alpine_Villa');
@@ -174,7 +172,7 @@ export class Buildings {
       resources.trackGeometry(new THREE.BoxGeometry(12.2, 2.8, 10.5)),
       resources.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x52565e, roughness: 0.94 })),
     );
-    plinth.position.set(0, -1.35, 0);
+    plinth.position.set(0, -1.38, 0);
     wrapper.add(plinth);
 
     resources.trackObject(wrapper);
@@ -183,82 +181,65 @@ export class Buildings {
     physics.addStaticBox(5.5, 3.0, 4.8, new THREE.Vector3(sidePos.x, groundY + 2.5, sidePos.z), wrapper.quaternion);
   }
 
-  private placeRoadsideConstructionProp(
-    road: RoadGenerator,
-    assets: AssetManager,
-    resources: ResourceManager,
-  ): void {
-    const s = road.samples[Math.min(road.samples.length - 1, 7)];
-    const sidePos = s.position.clone().addScaledVector(s.right, -(road.roadWidth * 0.5 + 3.2));
-
-    const roller = assets.cloneModel('Road_Roller_ARP35');
-    roller.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(roller);
-    const size = new THREE.Vector3();
-    box.getSize(size);
-    if (size.x > size.z) {
-      roller.rotation.y = Math.PI / 2;
-      roller.updateMatrixWorld(true);
-      box.setFromObject(roller);
-      box.getSize(size);
-    }
-    const scale = 3.8 / Math.max(0.1, size.z);
-    roller.scale.multiplyScalar(scale);
-    roller.updateMatrixWorld(true);
-    box.setFromObject(roller);
-    const center = new THREE.Vector3();
-    box.getCenter(center);
-
-    const wrapper = new THREE.Group();
-    roller.position.set(-center.x, -box.min.y, -center.z);
-    roller.traverse((o) => {
-      if (o instanceof THREE.Mesh) {
-        o.castShadow = true;
-        o.receiveShadow = true;
-      }
-    });
-    wrapper.add(roller);
-    wrapper.position.copy(sidePos);
-    wrapper.position.y -= 0.15;
-    wrapper.lookAt(sidePos.clone().add(s.tangent));
-    resources.trackObject(wrapper);
-    this.group.add(wrapper);
-  }
-
-  private buildCheckpointArches(road: RoadGenerator, resources: ResourceManager): void {
-    const archGeo = resources.trackGeometry(new THREE.TorusGeometry(road.roadWidth * 0.68, 0.18, 8, 28, Math.PI));
+  private buildCheckpointGates(road: RoadGenerator, resources: ResourceManager): void {
+    const span = road.roadWidth + 2.2;
+    const pylonGeo = resources.trackGeometry(new THREE.BoxGeometry(0.28, 5.4, 0.28));
+    const crossbarGeo = resources.trackGeometry(new THREE.BoxGeometry(span + 0.35, 0.32, 0.24));
+    const beaconGeo = resources.trackGeometry(new THREE.BoxGeometry(0.32, 1.35, 0.32));
+    const postMat = resources.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x1d222b, metalness: 0.72, roughness: 0.36 }),
+    );
 
     for (const cp of road.checkpoints) {
       if (cp.index === 0) continue;
-      const mat = resources.trackMaterial(
-        new THREE.MeshBasicMaterial({
-          color: 0x2cd4ff,
-          transparent: true,
-          opacity: 0.25,
-          side: THREE.DoubleSide,
+      const gateGroup = new THREE.Group();
+      gateGroup.position.copy(cp.sample.position);
+      gateGroup.lookAt(cp.sample.position.clone().add(cp.sample.tangent));
+
+      const beaconMat = resources.trackMaterial(
+        new THREE.MeshStandardMaterial({
+          color: 0x1b2b38,
+          emissive: 0x2cd4ff,
+          emissiveIntensity: 0.35,
+          roughness: 0.35,
+          metalness: 0.4,
         }),
       );
-      const mesh = new THREE.Mesh(archGeo, mat);
-      mesh.position.copy(cp.sample.position);
-      mesh.lookAt(cp.sample.position.clone().add(cp.sample.tangent));
-      mesh.visible = false;
-      this.group.add(mesh);
-      this.checkpointArchMeshes.push(mesh);
+
+      const leftPost = new THREE.Mesh(pylonGeo, postMat);
+      leftPost.position.set(-span * 0.5, 2.2, 0);
+      leftPost.castShadow = true;
+
+      const rightPost = new THREE.Mesh(pylonGeo, postMat);
+      rightPost.position.set(span * 0.5, 2.2, 0);
+      rightPost.castShadow = true;
+
+      const leftBeacon = new THREE.Mesh(beaconGeo, beaconMat);
+      leftBeacon.position.set(-span * 0.5, 3.3, 0);
+
+      const rightBeacon = new THREE.Mesh(beaconGeo, beaconMat);
+      rightBeacon.position.set(span * 0.5, 3.3, 0);
+
+      const crossbar = new THREE.Mesh(crossbarGeo, beaconMat);
+      crossbar.position.set(0, 4.85, 0);
+
+      gateGroup.add(leftPost, rightPost, leftBeacon, rightBeacon, crossbar);
+      gateGroup.visible = false;
+      this.group.add(gateGroup);
+      this.checkpointGates.push({ group: gateGroup, beaconMaterials: [beaconMat] });
     }
   }
 
   setCheckpointsVisible(visible: boolean, activeIndex: number): void {
-    for (let i = 0; i < this.checkpointArchMeshes.length; i++) {
-      const m = this.checkpointArchMeshes[i];
-      m.visible = visible;
-      const mat = m.material as THREE.MeshBasicMaterial;
+    this.startBannerMat.emissiveIntensity = visible && activeIndex === 0 ? 1.85 : 0.45;
+    for (let i = 0; i < this.checkpointGates.length; i++) {
+      const gate = this.checkpointGates[i];
+      gate.group.visible = visible;
       const cpIdx = i + 1;
-      if (cpIdx === activeIndex) {
-        mat.color.setHex(0xf5b82e);
-        mat.opacity = 0.85;
-      } else {
-        mat.color.setHex(0x2cd4ff);
-        mat.opacity = 0.18;
+      const isActive = cpIdx === activeIndex;
+      for (const mat of gate.beaconMaterials) {
+        mat.emissive.setHex(isActive ? 0xf5b82e : 0x2cd4ff);
+        mat.emissiveIntensity = isActive ? 1.65 : 0.28;
       }
     }
   }

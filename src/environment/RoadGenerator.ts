@@ -332,14 +332,14 @@ export class RoadGenerator {
     for (let i = 0; i <= segCount; i++) {
       const sample = this.samples[this.closedLoop ? i % n : Math.min(i, n - 1)];
       const halfW = this.roadWidth * 0.5;
-      const outerW = halfW + (this.roadStyle === 'avenue' ? 2.6 : 2.2);
+      const outerW = halfW + (this.roadStyle === 'avenue' ? 2.0 : 1.65);
       const vCoord = i * 0.5;
 
       const offsets = [
-        { lat: -outerW, yOff: -0.95 },
+        { lat: -outerW, yOff: -0.28 },
         { lat: -halfW + 0.04, yOff: curbRise },
         { lat: halfW - 0.04, yOff: curbRise },
-        { lat: outerW, yOff: -0.95 },
+        { lat: outerW, yOff: -0.28 },
       ];
 
       for (let c = 0; c < cols; c++) {
@@ -472,24 +472,6 @@ export class RoadGenerator {
         dummy.updateMatrix();
         speed50Mats.push(dummy.matrix.clone());
       }
-    }
-
-    // Start paddock & workzone cones/fences
-    for (let k = 0; k < 5; k++) {
-      const s = this.samples[Math.min(n - 1, 3 + k * 2)];
-      const fPos = s.position.clone().addScaledVector(s.right, halfRoad + 2.4);
-      dummy.position.copy(fPos);
-      dummy.up.set(0, 1, 0);
-      dummy.lookAt(fPos.clone().add(s.right));
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      fenceMats.push(dummy.matrix.clone());
-
-      const cPos = s.position.clone().addScaledVector(s.right, -(halfRoad + 0.68));
-      dummy.position.copy(cPos);
-      dummy.rotation.set(0, k * 0.7, 0);
-      dummy.updateMatrix();
-      coneMats.push(dummy.matrix.clone());
     }
 
     const placeOrStreamProp = (

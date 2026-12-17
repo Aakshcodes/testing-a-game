@@ -513,10 +513,12 @@ export class Engine {
     if (this.state.gameMode === 'timetrial') {
       const gateSample = this.raceManager.applyRecoveryPenalty();
       this.vehicle.recoverTo(gateSample.position, gateSample.tangent);
+      this.raceManager.notifyTeleport(this.vehicle.root.position);
     } else {
       const pos = this.vehicle.root.position;
       const { sample } = this.road.getNearestRoadInfo(pos.x, pos.z);
       this.vehicle.recoverTo(sample.position, sample.tangent);
+      this.raceManager.notifyTeleport(this.vehicle.root.position);
       this.bus.emit('toast', { message: 'VEHICLE RECOVERED' });
     }
     this.cameraManager.snapToVehicle(this.vehicle.root);
@@ -586,8 +588,10 @@ export class Engine {
       }
     }
 
+    this.traffic?.updateRender(alpha);
+
     if (this.vehicle) {
-      this.vehicle.updateRenderTransform(alpha, frameDt);
+      this.vehicle.updateRenderTransform(alpha, frameDt, this.cameraManager.camera.position);
       const telemetry = this.vehicle.getTelemetry();
 
       if (this.state.phase === 'title') {

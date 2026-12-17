@@ -6,12 +6,18 @@ import { PhysicsWorld } from '../physics/PhysicsWorld';
 
 interface TrafficAgent {
   mesh: THREE.Group;
+  wheels: THREE.Mesh[];
   body: RAPIER.RigidBody;
   progressDist: number;
   laneOffset: number;
   baseSpeed: number;
   currentSpeed: number;
   direction: 1 | -1;
+  prevPos: THREE.Vector3;
+  currPos: THREE.Vector3;
+  prevQuat: THREE.Quaternion;
+  currQuat: THREE.Quaternion;
+  wheelAngle: number;
 }
 
 const TRAFFIC_COLORS = [0x3b6998, 0xd9d9d9, 0x2c353d, 0x8f2d36, 0x4b6e58, 0xc7923e];
@@ -26,6 +32,7 @@ export class TrafficAI {
   private readonly tmpPos = new THREE.Vector3();
   private readonly tmpNextPos = new THREE.Vector3();
   private readonly tmpDummy = new THREE.Object3D();
+  private readonly tmpQuat = new THREE.Quaternion();
 
   constructor(road: RoadGenerator, physics: PhysicsWorld, resources: ResourceManager, count = 6) {
     this.group.name = 'TrafficAI';
@@ -34,23 +41,30 @@ export class TrafficAI {
 
     const bodyGeo = resources.trackGeometry(new THREE.BoxGeometry(1.85, 0.72, 4.2));
     const cabinGeo = resources.trackGeometry(new THREE.BoxGeometry(1.55, 0.52, 2.0));
-    const wheelGeo = resources.trackGeometry(new THREE.CylinderGeometry(0.34, 0.34, 0.24, 12));
+    const wheelGeo = resources.trackGeometry(new THREE.CylinderGeometry(0.34, 0.34, 0.24, 14));
     wheelGeo.rotateZ(Math.PI / 2);
 
     const trimMat = resources.trackMaterial(
       new THREE.MeshStandardMaterial({ color: 0x16191f, roughness: 0.7 }),
     );
     const glassMat = resources.trackMaterial(
-      new THREE.MeshStandardMaterial({ color: 0x1a2634, roughness: 0.2, metalness: 0.7 }),
+      new THREE.MeshStandardMaterial({ color: 0x1a2634, roughness: 0.18, metalness: 0.7 }),
     );
+    const headLightMat = resources.trackMaterial(
+      new THREE.MeshBasicMaterial({ color: 0xfff3d4 }),
+    );
+    const tailLightMat = resources.trackMaterial(
+      new THREE.MeshBasicMaterial({ color: 0xff2828 }),
+    );
+    const lampGeo = resources.trackGeometry(new THREE.BoxGeometry(0.34, 0.14, 0.08));
 
     for (let i = 0; i < count; i++) {
       const car = new THREE.Group();
       const paint = resources.trackMaterial(
         new THREE.MeshStandardMaterial({
           color: TRAFFIC_COLORS[i % TRAFFIC_COLORS.length],
-          roughness: 0.35,
-          metalness: 0.45,
+          roughness: 0.28,
+          metalness: 0.5,
         }),
       );
 
@@ -63,8 +77,18 @@ export class TrafficAI {
       cabin.position.set(0, 1.12, -0.15);
       cabin.castShadow = true;
 
-      car.add(chassis, cabin);
+      const hlL = new THREE.Mesh(lampGeo, headLightMat);
+      hlL.position.set(-0.62, 0.58, 2.1);
+      const hlR = new THREE.Mesh(lampGeo, headLightMat);
+      hlR.position.set(0.62, 0.58, 2.1);
+      const tlL = new THREE.Mesh(lampGeo, tailLightMat);
+      tlL.position.set(-0.62, 0.62, -2.1);
+      const tlR = new THREE.Mesh(lampGeo, tailLightMat);
+      tlR.position.set(0.62, 0.62, -2.1);
 
+      car.add(chassis, cabin, hlL, hlR, tlL, tlR);
+
+      const wheels: THREE.Mesh[] = [];
       const wheelOffsets: [number, number, number][] = [
         [0.85, 0.34, 1.3],
         [-0.85, 0.34, 1.3],
@@ -75,11 +99,15 @@ export class TrafficAI {
         const w = new THREE.Mesh(wheelGeo, trimMat);
         w.position.set(wx, wy, wz);
         car.add(w);
+        wheels.push(w);
       }
 
       const direction: 1 | -1 = i % 2 === 0 ? 1 : -1;
-      const laneOffset = direction === 1 ? 2.6 : -2.6;
-      const progressDist = ((i + 0.5) / count) * road.totalLength;
+      const laneOffset = direction === 1 ? 2.5 : -2.5;
+      // Keep first 110m from start grid completely clear
+      const safeStart = 110;
+      const span = Math.max(200, road.totalLength - safeStart * 1.4);
+      const progressDist = safeStart + ((i + 0.3) / count) * span;
 
       const bodyDesc = RAPIER.RigidBodyDesc.kinematicPositionBased();
       const body = physics.world.createRigidBody(bodyDesc);
@@ -92,16 +120,27 @@ export class TrafficAI {
       this.group.add(car);
       this.agents.push({
         mesh: car,
+        wheels,
         body,
         progressDist,
         laneOffset,
         baseSpeed: 13 + (i % 3) * 2.5,
         currentSpeed: 14,
         direction,
+        prevPos: new THREE.Vector3(),
+        currPos: new THREE.Vector3(),
+        prevQuat: new THREE.Quaternion(),
+        currQuat: new THREE.Quaternion(),
+        wheelAngle: 0,
       });
     }
 
     this.stepPhysics(0, null);
+    for (const a of this.agents) {
+      a.prevPos.copy(a.currPos);
+      a.prevQuat.copy(a.currQuat);
+    }
+    this.updateRender(1);
   }
 
   setEnabled(enabled: boolean): void {
@@ -115,14 +154,14 @@ export class TrafficAI {
   stepPhysics(dt: number, playerPos: THREE.Vector3 | null): void {
     if (!this.enabled) return;
     const total = this.road.totalLength;
-    const samples = this.road.samples;
-    const n = samples.length;
 
     for (const a of this.agents) {
+      a.prevPos.copy(a.currPos);
+      a.prevQuat.copy(a.currQuat);
+
       let targetSpeed = a.baseSpeed;
       this.sampleRoadAtDistance(a.progressDist, a.laneOffset, this.tmpPos);
 
-      // Slow down if close to player car
       if (playerPos) {
         const distToPlayer = this.tmpPos.distanceTo(playerPos);
         if (distToPlayer < 14) {
@@ -163,7 +202,6 @@ export class TrafficAI {
       this.tmpDummy.position.copy(this.tmpPos);
       this.tmpDummy.lookAt(this.tmpNextPos);
 
-      // Snap rigid body & visual mesh
       a.body.setNextKinematicTranslation({ x: this.tmpPos.x, y: this.tmpPos.y, z: this.tmpPos.z });
       a.body.setNextKinematicRotation({
         x: this.tmpDummy.quaternion.x,
@@ -171,10 +209,22 @@ export class TrafficAI {
         z: this.tmpDummy.quaternion.z,
         w: this.tmpDummy.quaternion.w,
       });
-      a.mesh.position.copy(this.tmpPos);
-      a.mesh.quaternion.copy(this.tmpDummy.quaternion);
+      a.currPos.copy(this.tmpPos);
+      a.currQuat.copy(this.tmpDummy.quaternion);
+      a.wheelAngle = (a.wheelAngle + (a.currentSpeed / 0.34) * dt) % (Math.PI * 2);
     }
-    void n;
+  }
+
+  updateRender(alpha: number): void {
+    if (!this.enabled) return;
+    for (const a of this.agents) {
+      a.mesh.position.lerpVectors(a.prevPos, a.currPos, alpha);
+      this.tmpQuat.slerpQuaternions(a.prevQuat, a.currQuat, alpha);
+      a.mesh.quaternion.copy(this.tmpQuat);
+      for (const w of a.wheels) {
+        w.rotation.x = a.wheelAngle;
+      }
+    }
   }
 
   getMapPositions(): { x: number; z: number }[] {

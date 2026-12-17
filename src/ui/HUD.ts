@@ -27,6 +27,8 @@ export class HUD {
   private raceStat3Val: HTMLElement;
 
   private toastEl: HTMLElement;
+  private controlsHintEl: HTMLElement;
+  private hintFadeTimeout: number | null = null;
   private toastTimeout: number | null = null;
   private touchRoot: HTMLDivElement;
   private mapBounds = { minX: -300, maxX: 300, minZ: -300, maxZ: 300 };
@@ -102,6 +104,7 @@ export class HUD {
     this.rpmTextEl = this.root.querySelector('[data-rpm-text]')!;
     this.camBadgeEl = this.root.querySelector('[data-cam-badge]')!;
     this.toastEl = this.root.querySelector('[data-toast]')!;
+    this.controlsHintEl = this.root.querySelector('.hud-controls-hint')!;
 
     this.raceStat1Label = this.root.querySelector('[data-s1-label]')!;
     this.raceStat1Val = this.root.querySelector('[data-s1-val]')!;
@@ -159,7 +162,16 @@ export class HUD {
   setVisible(visible: boolean, showTouch: boolean): void {
     this.root.classList.toggle('hidden', !visible);
     this.touchRoot.classList.toggle('hidden', !(visible && showTouch));
-    if (!visible) {
+    if (this.hintFadeTimeout !== null) {
+      window.clearTimeout(this.hintFadeTimeout);
+      this.hintFadeTimeout = null;
+    }
+    if (visible) {
+      this.controlsHintEl.classList.remove('faded');
+      this.hintFadeTimeout = window.setTimeout(() => {
+        this.controlsHintEl.classList.add('faded');
+      }, 7500);
+    } else {
       this.touchRoot.querySelectorAll('.touch-btn.pressed').forEach((b) => b.classList.remove('pressed'));
     }
   }
