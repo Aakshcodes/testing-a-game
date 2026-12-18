@@ -6,6 +6,7 @@ export interface RoadTextureSet {
   normalMap: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
   shoulderMap: THREE.CanvasTexture;
+  shoulderNormalMap: THREE.CanvasTexture;
 }
 
 export interface TerrainDetailSet {
@@ -40,6 +41,45 @@ function createTileNoise(seed: number): (x: number, y: number, period: number) =
     const d = hash(x1, y1);
     return (a + (b - a) * ux) + ((c - a) + (a - b - c + d) * ux) * uy;
   };
+}
+
+function tileCellularPebbles(
+  u: number,
+  v: number,
+  cells: number,
+  hash: (x: number, y: number) => number,
+): { edgeHeight: number; tint: number } {
+  const gx = u * cells;
+  const gy = v * cells;
+  const ix = Math.floor(gx);
+  const iy = Math.floor(gy);
+  let d1 = 9.0;
+  let d2 = 9.0;
+  let bestCell = 0.5;
+
+  for (let oy = -1; oy <= 1; oy++) {
+    for (let ox = -1; ox <= 1; ox++) {
+      const cx = ix + ox;
+      const cy = iy + oy;
+      const wx = ((cx % cells) + cells) % cells;
+      const wy = ((cy % cells) + cells) % cells;
+      const px = cx + 0.16 + hash(wx, wy) * 0.68;
+      const py = cy + 0.16 + hash(wx + 19, wy + 37) * 0.68;
+      const dx = px - gx;
+      const dy = py - gy;
+      const dist = Math.hypot(dx, dy);
+      if (dist < d1) {
+        d2 = d1;
+        d1 = dist;
+        bestCell = hash(wx + 71, wy + 13);
+      } else if (dist < d2) {
+        d2 = dist;
+      }
+    }
+  }
+
+  const ridge = Math.max(0, Math.min(1, (d2 - d1) * 2.1));
+  return { edgeHeight: Math.sqrt(ridge), tint: bestCell };
 }
 
 function buildNormalFromHeight(
@@ -94,7 +134,12 @@ export class ProceduralTextures {
     rand: (x: number, y: number) => number,
     heightField: Float32Array,
     normalStrength = 3.1,
-  ): { normalMap: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture; shoulderMap: THREE.CanvasTexture } {
+  ): {
+    normalMap: THREE.CanvasTexture;
+    roughnessMap: THREE.CanvasTexture;
+    shoulderMap: THREE.CanvasTexture;
+    shoulderNormalMap: THREE.CanvasTexture;
+  } {
     const roughCanvas = document.createElement('canvas');
     roughCanvas.width = size;
     roughCanvas.height = size;
@@ -127,6 +172,7 @@ export class ProceduralTextures {
 
     const shSize = Math.max(256, Math.floor(size * 0.5));
     const shNoise = createTileNoise(91);
+    const shHeight = new Float32Array(shSize * shSize);
     const shCanvas = document.createElement('canvas');
     shCanvas.width = shSize;
     shCanvas.height = shSize;
@@ -137,15 +183,19 @@ export class ProceduralTextures {
       for (let x = 0; x < shSize; x++) {
         const u = x / shSize;
         const v = y / shSize;
-        const n1 = shNoise(u * 12, v * 12, 12);
-        const n2 = shNoise(u * 36, v * 36, 36);
+        const n1 = shNoise(u * 10, v * 14, 14);
+        const n2 = shNoise(u * 28, v * 36, 36);
+        const pebble = tileCellularPebbles(u, v, 18, rand);
         const fine = rand(x, y);
-        const stone = fine > 0.91 ? 0.24 : 0;
-        const g = n1 * 0.36 + n2 * 0.32 + fine * 0.32 + stone;
+        const g =
+          n1 * 0.24 + n2 * 0.26 + pebble.edgeHeight * 0.34 + fine * 0.16;
+        shHeight[y * shSize + x] = g;
+        const mineral = (pebble.tint - 0.5) * 26;
+        const speckle = fine > 0.9 ? 18 : 0;
         const idx = (y * shSize + x) * 4;
-        sd[idx] = Math.min(255, Math.round(64 + g * 46));
-        sd[idx + 1] = Math.min(255, Math.round(60 + g * 40));
-        sd[idx + 2] = Math.min(255, Math.round(52 + g * 34));
+        sd[idx] = Math.max(28, Math.min(255, Math.round(74 + g * 58 + mineral + speckle)));
+        sd[idx + 1] = Math.max(26, Math.min(255, Math.round(70 + g * 52 + mineral * 0.8 + speckle)));
+        sd[idx + 2] = Math.max(24, Math.min(255, Math.round(62 + g * 45 + mineral * 0.5 + speckle)));
         sd[idx + 3] = 255;
       }
     }
@@ -156,7 +206,10 @@ export class ProceduralTextures {
     shoulderMap.colorSpace = THREE.SRGBColorSpace;
     shoulderMap.anisotropy = maxAnisotropy;
 
-    return { normalMap, roughnessMap, shoulderMap };
+    const shoulderNormalMap = buildNormalFromHeight(shHeight, shSize, 3.2);
+    shoulderNormalMap.anisotropy = maxAnisotropy;
+
+    return { normalMap, roughnessMap, shoulderMap, shoulderNormalMap };
   }
 
   static createRoadTextures(
@@ -281,18 +334,28 @@ export class ProceduralTextures {
         const u = x / size;
         const v = y / size;
         const macro = noise(u * 8, v * 8, 8);
-        const tuft = noise(u * 26, v * 26, 26);
-        const micro = noise(u * 64, v * 64, 64);
+        const tuft = noise(u * 24, v * 24, 24);
+        const blades = noise(u * 56, v * 28, 56);
+        const coarsePebble = tileCellularPebbles(u, v, 14, rand);
+        const finePebble = tileCellularPebbles(u + 0.31, v + 0.17, 30, rand);
         const grit = rand(x, y);
-        const h = macro * 0.28 + tuft * 0.34 + micro * 0.22 + grit * 0.16;
+
+        const pebbleH = coarsePebble.edgeHeight * 0.62 + finePebble.edgeHeight * 0.38;
+        const organicH = macro * 0.26 + tuft * 0.32 + blades * 0.24 + grit * 0.18;
+        const h = organicH * 0.56 + pebbleH * 0.44;
         heightField[y * size + x] = h;
 
-        const shade = Math.max(0, Math.min(255, Math.round(208 + (h - 0.5) * 92)));
-        const rough = Math.max(0, Math.min(255, Math.round((0.86 + (0.5 - h) * 0.2) * 255)));
+        const creviceAO = 0.78 + Math.min(1, pebbleH * 1.15) * 0.22;
+        const stoneTint = (coarsePebble.tint - 0.5) * 24;
+        const shade = Math.max(0, Math.min(255, Math.round((204 + (h - 0.48) * 108) * creviceAO)));
+        const rough = Math.max(
+          0,
+          Math.min(255, Math.round((0.88 - pebbleH * 0.18 + (0.5 - organicH) * 0.18) * 255)),
+        );
         const idx = (y * size + x) * 4;
-        cd[idx] = shade;
-        cd[idx + 1] = Math.min(255, shade + 3);
-        cd[idx + 2] = Math.max(0, shade - 4);
+        cd[idx] = Math.max(0, Math.min(255, Math.round(shade + stoneTint * 0.45)));
+        cd[idx + 1] = Math.max(0, Math.min(255, Math.round(shade + 4 + stoneTint * 0.3)));
+        cd[idx + 2] = Math.max(0, Math.min(255, Math.round(shade - 5 - stoneTint * 0.2)));
         cd[idx + 3] = 255;
 
         rd[idx] = rough;
@@ -318,7 +381,7 @@ export class ProceduralTextures {
     roughnessMap.repeat.set(repeatCount, repeatCount);
     roughnessMap.anisotropy = maxAnisotropy;
 
-    const normalMap = buildNormalFromHeight(heightField, size, 2.75);
+    const normalMap = buildNormalFromHeight(heightField, size, 3.85);
     normalMap.repeat.set(repeatCount, repeatCount);
     normalMap.anisotropy = maxAnisotropy;
 

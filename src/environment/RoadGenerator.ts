@@ -220,7 +220,9 @@ export class RoadGenerator {
     this.shoulderMaterial = resources.trackMaterial(
       new THREE.MeshStandardMaterial({
         map: texSet.shoulderMap,
-        roughness: 0.94,
+        normalMap: texSet.shoulderNormalMap,
+        normalScale: new THREE.Vector2(0.85, 0.85),
+        roughness: 0.92,
         metalness: 0.02,
       }),
     );

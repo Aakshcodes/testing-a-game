@@ -658,6 +658,7 @@ export class Engine {
     }
 
     this.road.setWetness(this.weather.wetness);
+    this.terrain.setAtmosphereState(this.weather.wetness, this.state.settings.weather === 'snow');
     this.vegetation.update(this.elapsedTime, this.weather.windStrength);
     this.buildings.update(this.elapsedTime);
 

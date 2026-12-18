@@ -248,10 +248,10 @@ export class Buildings {
       perArchetype.set(p.archetypeIndex % archetypes.length, arr);
 
       if (withPlinth) {
-        const pw = Math.max(4.5, arch.size.x * p.scale * 1.04);
-        const pd = Math.max(4.5, arch.size.z * p.scale * 1.04);
-        dummy.position.set(p.pos.x, p.pos.y - 1.45, p.pos.z);
-        dummy.scale.set(pw, 3.0, pd);
+        const pw = Math.max(4.5, arch.size.x * p.scale * 1.06);
+        const pd = Math.max(4.5, arch.size.z * p.scale * 1.06);
+        dummy.position.set(p.pos.x, p.pos.y - 2.95, p.pos.z);
+        dummy.scale.set(pw, 6.0, pd);
         dummy.updateMatrix();
         plinthMatrices.push(dummy.matrix.clone());
       }
@@ -316,31 +316,35 @@ export class Buildings {
 
     const placements: { archetypeIndex: number; pos: THREE.Vector3; lookTarget: THREE.Vector3; scale: number }[] = [];
     const n = road.samples.length;
-    const minDist = road.roadWidth * 0.5 + 10.5;
+    const minDist = road.roadWidth * 0.5 + 9.5;
     let seedIdx = 0;
 
-    // Group modest cottages into mountain & lakeside hamlets along non-cliff shoulders
-    for (let i = 10; i < n - 8; i += 16) {
+    // Group modest cottages into mountain & lakeside hamlets along shoulders
+    for (let i = 8; i < n - 6; i += 14) {
       const s = road.samples[i];
       const side = seedIdx % 2 === 0 ? 1 : -1;
-      const lat = side * (minDist + 3.5 + (seedIdx % 4) * 3.0);
+      const lat = side * (minDist + 2.5 + (seedIdx % 4) * 2.5);
       const x = s.position.x + s.right.x * lat;
       const z = s.position.z + s.right.z * lat;
 
-      const fp = this.sampleGroundFootprint(terrain, x, z, 3.8);
-      if (fp.roadDist < minDist || fp.minH < road.waterLevel + 1.0 || fp.maxH - fp.minH > 3.2) {
+      const fp = this.sampleGroundFootprint(terrain, x, z, 3.6);
+      if (fp.roadDist < minDist || fp.minH < road.waterLevel + 1.0 || fp.maxH - fp.minH > 4.8) {
+        seedIdx++;
+        continue;
+      }
+      if (Math.hypot(x - road.lakeCenter.x, z - road.lakeCenter.z) < 76) {
         seedIdx++;
         continue;
       }
 
       placements.push({
         archetypeIndex: seedIdx % archetypes.length,
-        pos: new THREE.Vector3(x, fp.minH - 0.12, z),
+        pos: new THREE.Vector3(x, fp.centerH - 0.15, z),
         lookTarget: s.position.clone(),
-        scale: 0.92 + (seedIdx % 3) * 0.1,
+        scale: 0.96 + (seedIdx % 3) * 0.1,
       });
       seedIdx++;
-      if (placements.length >= 22) break;
+      if (placements.length >= 26) break;
     }
 
     this.placeArchetypeInstances(archetypes, placements, physics, resources, true);
@@ -358,36 +362,36 @@ export class Buildings {
 
     const placements: { archetypeIndex: number; pos: THREE.Vector3; lookTarget: THREE.Vector3; scale: number }[] = [];
     const n = road.samples.length;
-    const minDist = road.roadWidth * 0.5 + 13.5;
+    const minDist = road.roadWidth * 0.5 + 11.5;
     let count = 0;
 
     // Place concrete multi-story blocks in low/moderate valley corridors & urban stretches
-    for (let i = 20; i < n - 12; i += 22) {
+    for (let i = 5; i < n - 8; i += 14) {
       const s = road.samples[i];
-      if (Math.abs(s.curvature) > 0.28 || s.position.y > 26) continue;
+      if (Math.abs(s.curvature) > 0.32 || s.position.y > 28) continue;
 
       for (const side of [-1, 1] as const) {
-        const lat = side * (minDist + ((count + i) % 3) * 2.5);
+        if (i === 14 && side === 1) continue; // Keep Velora Chalet spot clear
+        const lat = side * (minDist + ((count + i) % 3) * 2.2);
         const x = s.position.x + s.right.x * lat;
         const z = s.position.z + s.right.z * lat;
 
-        const fp = this.sampleGroundFootprint(terrain, x, z, 5.5);
-        if (fp.roadDist < minDist || fp.minH < road.waterLevel + 1.2 || fp.maxH - fp.minH > 3.6) {
+        const fp = this.sampleGroundFootprint(terrain, x, z, 5.0);
+        if (fp.roadDist < minDist || fp.minH < road.waterLevel + 1.0 || fp.maxH - fp.minH > 6.2) {
           continue;
         }
-        // Keep away from lake water center
-        if (Math.hypot(x - road.lakeCenter.x, z - road.lakeCenter.z) < 88) continue;
+        if (Math.hypot(x - road.lakeCenter.x, z - road.lakeCenter.z) < 82) continue;
 
         placements.push({
           archetypeIndex: count % archetypes.length,
-          pos: new THREE.Vector3(x, fp.minH - 0.15, z),
+          pos: new THREE.Vector3(x, fp.centerH - 0.25, z),
           lookTarget: s.position.clone(),
           scale: 0.95 + (count % 3) * 0.08,
         });
         count++;
-        if (placements.length >= 14) break;
+        if (placements.length >= 18) break;
       }
-      if (placements.length >= 14) break;
+      if (placements.length >= 18) break;
     }
 
     this.placeArchetypeInstances(archetypes, placements, physics, resources, true);
@@ -405,36 +409,36 @@ export class Buildings {
 
     const placements: { archetypeIndex: number; pos: THREE.Vector3; lookTarget: THREE.Vector3; scale: number }[] = [];
     const n = road.samples.length;
-    const isCityBias = road.roadStyle === 'avenue' || road.totalLength > 2150;
-    const step = isCityBias ? 14 : 26;
-    const maxBuildings = isCityBias ? 22 : 12;
-    const minDist = road.roadWidth * 0.5 + 14.5;
+    const isCityBias = road.roadStyle === 'avenue' || road.totalLength > 2050;
+    const step = isCityBias ? 10 : 18;
+    const maxBuildings = isCityBias ? 28 : 16;
+    const minDist = road.roadWidth * 0.5 + 12.0;
     let idxCounter = 0;
 
-    for (let i = 28; i < n - 14; i += step) {
+    for (let i = 7; i < n - 8; i += step) {
       const s = road.samples[i];
-      if (s.position.y > 24 || Math.abs(s.curvature) > 0.25) continue;
+      if (s.position.y > 26 || Math.abs(s.curvature) > 0.3) continue;
 
       const side = idxCounter % 2 === 0 ? -1 : 1;
-      const lat = side * (minDist + 2.0 + (idxCounter % 3) * 3.5);
+      const lat = side * (minDist + 2.0 + (idxCounter % 3) * 2.8);
       const x = s.position.x + s.right.x * lat;
       const z = s.position.z + s.right.z * lat;
 
-      const fp = this.sampleGroundFootprint(terrain, x, z, 5.2);
-      if (fp.roadDist < minDist || fp.minH < road.waterLevel + 1.4 || fp.maxH - fp.minH > 3.8) {
+      const fp = this.sampleGroundFootprint(terrain, x, z, 4.8);
+      if (fp.roadDist < minDist || fp.minH < road.waterLevel + 1.0 || fp.maxH - fp.minH > 6.4) {
         idxCounter++;
         continue;
       }
-      if (Math.hypot(x - road.lakeCenter.x, z - road.lakeCenter.z) < 92) {
+      if (Math.hypot(x - road.lakeCenter.x, z - road.lakeCenter.z) < 86) {
         idxCounter++;
         continue;
       }
 
       placements.push({
         archetypeIndex: idxCounter % archetypes.length,
-        pos: new THREE.Vector3(x, fp.minH - 0.2, z),
+        pos: new THREE.Vector3(x, fp.centerH - 0.3, z),
         lookTarget: s.position.clone(),
-        scale: 0.9 + (idxCounter % 4) * 0.08,
+        scale: 0.92 + (idxCounter % 4) * 0.08,
       });
       idxCounter++;
       if (placements.length >= maxBuildings) break;

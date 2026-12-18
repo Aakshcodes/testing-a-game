@@ -257,6 +257,23 @@ export class AssetManager {
     return { map, normalMap, roughnessMap };
   }
 
+  private dequantizeGeometry(geo: THREE.BufferGeometry): void {
+    const v = new THREE.Vector3();
+    for (const attrName of ['position', 'normal'] as const) {
+      const attr = geo.getAttribute(attrName);
+      if (attr && !(attr.array instanceof Float32Array)) {
+        const floats = new Float32Array(attr.count * 3);
+        for (let i = 0; i < attr.count; i++) {
+          v.fromBufferAttribute(attr, i);
+          floats[i * 3] = v.x;
+          floats[i * 3 + 1] = v.y;
+          floats[i * 3 + 2] = v.z;
+        }
+        geo.setAttribute(attrName, new THREE.BufferAttribute(floats, 3));
+      }
+    }
+  }
+
   extractMeshParts(name: AnyModelName, resources: ResourceManager): MeshPart[] {
     if (!this.scenes.has(name)) return [];
     const root = this.getModelScene(name);
@@ -268,6 +285,7 @@ export class AssetManager {
       if (!(obj instanceof THREE.Mesh)) return;
       const localMatrix = new THREE.Matrix4().multiplyMatrices(rootInv, obj.matrixWorld);
       const geo = obj.geometry.clone();
+      this.dequantizeGeometry(geo);
       geo.applyMatrix4(localMatrix);
       resources.trackGeometry(geo);
 
@@ -318,6 +336,7 @@ export class AssetManager {
       const sz = new THREE.Vector3();
       box.getSize(sz);
       if (sz.y < 0.05 || Math.max(sz.x, sz.z) < 0.05) return;
+      if (mode === 'spatial-cluster' && Math.max(sz.x, sz.z) > 250) return;
 
       let groupKey = obj.name || `node_${items.length}`;
       if (mode === 'by-prefix') {
@@ -373,7 +392,8 @@ export class AssetManager {
       for (const it of groupItems) totalBox.union(it.box);
       const rawSize = new THREE.Vector3();
       totalBox.getSize(rawSize);
-      if (rawSize.y <= 0.1 || Math.max(rawSize.x, rawSize.z) > rawSize.y * 8) continue;
+      if (rawSize.y <= 0.1 || Math.max(rawSize.x, rawSize.z) > rawSize.y * 4.5) continue;
+      if (mode === 'spatial-cluster' && Math.min(rawSize.x, rawSize.z) < rawSize.y * 0.18) continue;
 
       const rawCenter = new THREE.Vector3();
       totalBox.getCenter(rawCenter);
@@ -392,8 +412,11 @@ export class AssetManager {
       const parts: MeshPart[] = [];
       for (const it of groupItems) {
         const geo = it.mesh.geometry.clone();
+        this.dequantizeGeometry(geo);
         const combined = new THREE.Matrix4().multiplyMatrices(bakeRoot, it.localMatrix);
         geo.applyMatrix4(combined);
+        geo.computeBoundingBox();
+        geo.computeBoundingSphere();
         resources.trackGeometry(geo);
         const mats = Array.isArray(it.mesh.material) ? it.mesh.material : [it.mesh.material];
         const mat = mats[0] ?? resources.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x999999 }));

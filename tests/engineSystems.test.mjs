@@ -133,3 +133,26 @@ test('Compressed city and house GLB packs preserve multi-building meshes under t
     assert.ok((gltf.meshes?.length ?? 0) >= p.minMeshes, `${p.file} meshes (${gltf.meshes?.length}) < ${p.minMeshes}`);
   }
 });
+
+test('Terrain and sky GLSL hooks match Three.js ShaderLib chunks and seam-free requirements', () => {
+  const stdFrag = THREE.ShaderLib.standard.fragmentShader;
+  const stdVert = THREE.ShaderLib.standard.vertexShader;
+  for (const chunk of [
+    '#include <common>',
+    '#include <map_fragment>',
+    '#include <color_fragment>',
+    '#include <roughnessmap_fragment>',
+    '#include <normal_fragment_maps>',
+  ]) {
+    assert.ok(stdFrag.includes(chunk), `THREE.ShaderLib.standard.fragmentShader must contain ${chunk}`);
+  }
+  assert.ok(stdVert.includes('#include <begin_vertex>'), 'standard vertexShader must contain #include <begin_vertex>');
+
+  const terrainSrc = fs.readFileSync(new URL('../src/environment/TerrainGenerator.ts', import.meta.url), 'utf8');
+  assert.ok(terrainSrc.includes('tSampleTriplanar'), 'TerrainGenerator must include triplanar sampling');
+  assert.ok(terrainSrc.includes('aRoadDist'), 'TerrainGenerator must provide per-vertex road distance');
+  assert.ok(terrainSrc.includes('setAtmosphereState'), 'TerrainGenerator must expose dynamic atmosphere sync');
+
+  const skySrc = fs.readFileSync(new URL('../src/rendering/Sky.ts', import.meta.url), 'utf8');
+  assert.ok(!skySrc.includes('atan(dir.z, dir.x)'), 'Sky shader must not use seam-prone atan azimuth');
+});

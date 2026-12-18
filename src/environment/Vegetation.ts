@@ -89,10 +89,11 @@ export class Vegetation {
         attempts++;
         const { x, z } = pickCorridorOrField(0.76, minRoadClearance + 0.8, 36, 920);
         const { height, roadDist } = terrain.sampleHeightAndRoadDist(x, z);
-        if (roadDist < minRoadClearance + 0.4 || height < road.waterLevel + 0.8 || height > 56) {
+        if (roadDist < minRoadClearance + 0.8 || height < road.waterLevel + 1.6 || height > 54) {
           continue;
         }
-        const { minH } = this.sampleFootprint(terrain, x, z, height, 1.4);
+        const { minH, span } = this.sampleFootprint(terrain, x, z, height, 1.4);
+        if (span > 2.4) continue;
 
         const scale = 0.85 + rand() * 0.82;
         dummy.position.set(x, minH - 0.35, z);
@@ -109,9 +110,9 @@ export class Vegetation {
       streamOrPlace(modelName, farMats, false, false);
     }
 
-    // 2. Dense roadside, embankment & lake shoreline Boulders (Boulder_01, Boulder_02, Boulder_03)
+    // 2. Dense roadside, steep embankment scree & lake shoreline Boulders (Boulder_01, Boulder_02, Boulder_03)
     const boulderModels: CoreModelName[] = ['Boulder_01', 'Boulder_02', 'Boulder_03'];
-    const perBoulder = Math.max(42, Math.floor((treeCount * 0.62) / 3));
+    const perBoulder = Math.max(54, Math.floor((treeCount * 0.78) / 3));
     for (let bi = 0; bi < boulderModels.length; bi++) {
       const bName = boulderModels[bi];
       const nearMats: THREE.Matrix4[] = [];
@@ -119,29 +120,36 @@ export class Vegetation {
       let attempts = 0;
       while (nearMats.length + farMats.length < perBoulder && attempts < perBoulder * 16) {
         attempts++;
-        const s = 0.72 + rand() * 1.6;
-        const minClear = road.roadWidth * 0.5 + 3.0 + s * 1.1;
+        const isScreeCluster = rand() < 0.32;
+        const s = isScreeCluster ? 0.48 + rand() * 0.95 : 0.76 + rand() * 1.65;
+        const minClear = road.roadWidth * 0.5 + (isScreeCluster ? 2.5 : 3.0) + s * 1.05;
         let x: number;
         let z: number;
 
-        // Place ~20% of boulders naturally around the alpine lake shore
-        if (rand() < 0.2) {
+        // Place ~24% of boulders naturally around the undulating alpine lake shore
+        if (rand() < 0.24) {
           const ang = rand() * Math.PI * 2;
-          const rad = 76 + rand() * 62;
+          const rad = 70 + rand() * 68;
           x = road.lakeCenter.x + Math.cos(ang) * rad;
           z = road.lakeCenter.z + Math.sin(ang) * rad;
         } else {
-          const pt = pickCorridorOrField(0.84, minClear, 26, 860);
+          const pt = pickCorridorOrField(0.86, minClear, isScreeCluster ? 18 : 28, 860);
           x = pt.x;
           z = pt.z;
         }
 
         const { height, roadDist } = terrain.sampleHeightAndRoadDist(x, z);
-        if (roadDist < minClear || height < road.waterLevel - 0.55) continue;
+        if (roadDist < minClear || height < road.waterLevel - 0.35 || height > 56) continue;
+        const { minH, span } = this.sampleFootprint(terrain, x, z, height, s * 0.8);
+        if (span > (isScreeCluster ? 3.2 : 2.3)) continue;
 
-        dummy.position.set(x, height - 0.48 * s, z);
+        dummy.position.set(x, minH - (isScreeCluster ? 0.52 : 0.42) * s, z);
         dummy.rotation.set(rand() * 0.35, rand() * Math.PI * 2, rand() * 0.35);
-        dummy.scale.set(s, s * (0.72 + rand() * 0.4), s);
+        dummy.scale.set(
+          s * (isScreeCluster ? 1.15 : 1.0),
+          s * (isScreeCluster ? 0.55 + rand() * 0.35 : 0.72 + rand() * 0.4),
+          s * (isScreeCluster ? 1.12 : 1.0),
+        );
         dummy.updateMatrix();
         if (roadDist < 24) {
           nearMats.push(dummy.matrix.clone());
